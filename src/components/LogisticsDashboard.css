@@ -1,0 +1,757 @@
+/* src/components/LogisticsDashboard.css */
+/* Reuses standard OverviewDashboard.css, KpiCard.css, OrderTrackingOverview.css & TableDashboard.css */
+
+.lg-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  gap: 10px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* =========================================================================
+   TOP FILTER BAR (Exact match to .ot-overview__toolbar)
+   ========================================================================= */
+.lg-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  background: var(--bg-card-translucent);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 7px 14px;
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+  box-shadow: var(--shadow-sm);
+}
+
+.lg-toolbar__left,
+.lg-toolbar__right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.lg-state-group {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-card-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 2px;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.lg-state-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+  font-family: inherit;
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.lg-state-chip:hover {
+  color: var(--text-main);
+}
+
+.lg-state-chip.active {
+  background: var(--color-blue);
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.lg-select {
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card-elevated);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.lg-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-card-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.lg-meta-pill strong {
+  color: var(--text-main);
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 800;
+}
+
+.lg-meta-pill--warn {
+  background: #fff3ce;
+  border-color: #f0d88c;
+  color: #8b6500;
+}
+
+.lg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 31px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-blue);
+  background: var(--color-blue);
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.lg-btn:hover:not(:disabled) {
+  background: #072b61;
+}
+
+.lg-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.lg-btn--ghost {
+  background: var(--bg-card-elevated);
+  color: var(--color-blue);
+  border-color: var(--border-subtle);
+}
+
+.lg-btn--ghost:hover:not(:disabled) {
+  background: var(--bg-card-alt);
+  border-color: var(--border-blue);
+}
+
+.lg-btn--danger {
+  background: #fae9e5;
+  color: #a73f35;
+  border-color: #edc5bd;
+}
+
+.lg-btn--danger:hover:not(:disabled) {
+  background: var(--color-danger);
+  color: #ffffff;
+}
+
+/* =========================================================================
+   MAIN WORKSPACE BODY (Strictly bounded, no outer right scrollbar on desktop)
+   ========================================================================= */
+.lg-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+/* KPI Grid matching .tv-overview__kpis */
+.lg-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  flex-shrink: 0;
+  width: 100%;
+}
+
+.lg-kpis--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.lg-kpis .kpi-card {
+  height: 100%;
+  justify-content: space-between;
+}
+
+.lg-kpis .kpi-card__value {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Standard Panel Card (matches .tv-chart-box & .table-scroll-wrapper) */
+.lg-panel {
+  background: var(--bg-card-translucent);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.lg-panel--shrink {
+  flex: 0 0 auto;
+}
+
+.lg-panel--fill {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.lg-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.lg-panel__title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.lg-panel__controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+/* 2-Column Equal Grid (matches .ot-overview__charts) */
+.lg-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.lg-grid-2--fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Chart Box inside Overview/Compare/Outlets */
+.lg-chart-card {
+  padding: 10px 14px;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+.lg-chart-card--outlets {
+  flex: 0 0 auto;
+  height: clamp(210px, 28vh, 270px);
+}
+
+/* Embedded Table Scroll (reusing .master-data-table from TableDashboard.css) */
+.lg-table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lg-table-scroll .master-data-table th,
+.lg-table-scroll .master-data-table td {
+  padding: 7px 12px;
+}
+
+.lg-table-scroll .master-data-table tfoot td {
+  position: sticky;
+  bottom: 0;
+  background: #eaf0fb;
+  border-top: 2px solid #072b61;
+  padding: 8px 12px;
+  color: var(--text-main);
+  font-weight: 800;
+  z-index: 10;
+}
+
+/* Badges */
+.lg-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lg-badge--johor {
+  background: #e6eefb;
+  color: #072b61;
+  border: 1px solid #c3d5f2;
+}
+
+.lg-badge--ns {
+  background: #e9f3e4;
+  color: #266c39;
+  border: 1px solid #c8dfbd;
+}
+
+.lg-badge--melaka {
+  background: #fff3ce;
+  color: #8b6500;
+  border: 1px solid #f0d88c;
+}
+
+.lg-badge--other {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.lg-badge--urgent {
+  background: #fae9e5;
+  color: #a73f35;
+  border: 1px solid #edc5bd;
+}
+
+.lg-badge--warn {
+  background: #fff3ce;
+  color: #8b6500;
+  border: 1px solid #f0d88c;
+}
+
+.lg-badge--ok {
+  background: #e9f3e4;
+  color: #266c39;
+  border: 1px solid #c8dfbd;
+}
+
+/* Search & Segmented Control */
+.lg-search {
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-family: inherit;
+  min-width: 170px;
+  max-width: 100%;
+}
+
+.lg-seg {
+  display: inline-flex;
+  background: var(--bg-card-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.lg-seg::-webkit-scrollbar {
+  display: none;
+}
+
+.lg-seg button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-family: inherit;
+  padding: 4px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lg-seg button.active {
+  background: var(--color-blue);
+  color: #ffffff;
+}
+
+/* Expandable Invoice Row */
+.lg-inv-row {
+  cursor: pointer;
+}
+
+.lg-inv-detail td {
+  background: #f8fbff !important;
+  padding: 10px 14px 12px !important;
+  white-space: normal !important;
+  max-width: 0;
+}
+
+.lg-inv-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-bottom: 8px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.lg-inv-meta strong {
+  color: var(--text-main);
+}
+
+/* Routes Tab Split */
+.lg-routes-top {
+  flex: 0 1 46%;
+  min-height: 170px;
+}
+
+.lg-routes-bottom {
+  flex: 1 1 54%;
+  min-height: 180px;
+}
+
+/* Compare Tab Split */
+.lg-quote-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+
+.lg-quote-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+}
+
+.lg-quote-form {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.lg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lg-field label {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.lg-input {
+  height: 33px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-family: inherit;
+  width: 100%;
+  min-width: 0;
+}
+
+.lg-input--num {
+  font-family: 'JetBrains Mono', monospace;
+  text-align: right;
+}
+
+.lg-rate-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 98px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px dashed rgba(7, 43, 97, 0.12);
+}
+
+.lg-rate-row__label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-main);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lg-rate-row__hint {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.lg-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.lg-quote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.lg-var-pos {
+  color: #a73f35 !important;
+}
+
+.lg-var-neg {
+  color: #266c39 !important;
+}
+
+.lg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 1;
+  background: var(--bg-card-translucent);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 28px;
+  margin: auto;
+  width: 100%;
+  max-width: 520px;
+  text-align: center;
+  box-shadow: var(--shadow-md);
+}
+
+/* =========================================================================
+   TV SCALING (>= 1920px Full HD)
+   ========================================================================= */
+@media (min-width: 1920px) {
+  .lg-page,
+  .lg-body,
+  .lg-kpis,
+  .lg-grid-2,
+  .lg-quote-grid,
+  .lg-quote-right {
+    gap: 14px;
+  }
+
+  .lg-table-scroll .master-data-table {
+    font-size: 0.94rem;
+  }
+
+  .lg-table-scroll .master-data-table th {
+    font-size: 0.82rem;
+    padding: 11px 16px;
+  }
+
+  .lg-table-scroll .master-data-table td,
+  .lg-table-scroll .master-data-table tfoot td {
+    padding: 9px 16px;
+  }
+}
+
+/* =========================================================================
+   LAPTOP (<= 1440px)
+   ========================================================================= */
+@media (max-width: 1440px) {
+  .lg-kpis--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Short desktop screens: allow graceful body scroll without squeezing charts flat */
+@media (max-height: 780px) and (min-width: 1025px) {
+  .lg-body {
+    overflow-y: auto;
+  }
+
+  .lg-grid-2--fill {
+    min-height: 230px;
+    overflow: visible;
+  }
+}
+
+/* =========================================================================
+   TABLET (<= 1024px)
+   ========================================================================= */
+@media (max-width: 1024px) {
+  .lg-page,
+  .lg-body {
+    height: auto;
+    overflow: visible;
+  }
+
+  .lg-grid-2,
+  .lg-grid-2--fill,
+  .lg-quote-grid {
+    grid-template-columns: 1fr;
+    flex: none;
+    overflow: visible;
+  }
+
+  .lg-quote-right {
+    height: auto;
+  }
+
+  .lg-routes-top,
+  .lg-routes-bottom {
+    flex: none;
+    min-height: 0;
+  }
+
+  .lg-chart-card {
+    height: 290px;
+  }
+
+  .lg-table-scroll {
+    max-height: 440px;
+  }
+}
+
+/* =========================================================================
+   MOBILE (<= 768px)
+   ========================================================================= */
+@media (max-width: 768px) {
+  .lg-toolbar {
+    padding: 8px 10px;
+    border-radius: 12px;
+  }
+
+  .lg-toolbar__left,
+  .lg-toolbar__right {
+    width: 100%;
+  }
+
+  .lg-state-group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lg-state-chip {
+    min-height: 34px;
+    padding: 5px 8px;
+  }
+
+  .lg-toolbar__left .lg-select {
+    flex: 1 1 100%;
+    width: 100%;
+    height: 36px;
+  }
+
+  .lg-toolbar__right {
+    justify-content: space-between;
+  }
+
+  .lg-toolbar__right .lg-btn {
+    margin-left: auto;
+    height: 34px;
+  }
+
+  .lg-kpis,
+  .lg-kpis--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .lg-panel__controls {
+    width: 100%;
+  }
+
+  .lg-search {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    height: 35px;
+  }
+
+  .lg-seg {
+    width: 100%;
+  }
+
+  .lg-chart-card {
+    height: 265px;
+    padding: 10px;
+  }
+
+  .lg-table-scroll .master-data-table {
+    font-size: 0.74rem;
+  }
+
+  .lg-table-scroll .master-data-table th,
+  .lg-table-scroll .master-data-table td,
+  .lg-table-scroll .master-data-table tfoot td {
+    padding: 7px 9px;
+  }
+
+  .lg-quote-actions .lg-btn {
+    flex: 1 1 auto;
+    height: 36px;
+  }
+}
