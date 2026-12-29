@@ -11,6 +11,15 @@
     <meta name="apple-mobile-web-app-title" content="WMD Logistics" />
     <link rel="icon" type="image/jpeg" href="./app-icon.jpg" />
     <link rel="apple-touch-icon" href="./app-icon.jpg" />
+    <script>
+      if (window.self === window.top) {
+        var portalUrl =
+          window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+            ? 'http://localhost:5173/?restricted=true'
+            : 'https://tejawmd.github.io/MainApp/?restricted=true';
+        window.location.replace(portalUrl);
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

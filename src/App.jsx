@@ -6,6 +6,7 @@ import {
   readCachedLogisticsData,
   formatLogisticsMonth,
 } from './utils/fetchLogistics';
+import { getSSOSession, returnToMainApp } from './utils/ssoAuth';
 import wmdLogo from './assets/wmd-logo.jpg';
 
 const SUB_TABS = [
@@ -37,7 +38,14 @@ function formatNowTime() {
 }
 
 function App() {
-  const initialCache = useMemo(() => readCachedLogisticsData(), []);
+  // Strictly require MainApp Portal SSO session belonging to Superadmin (Teja)
+  const [ssoSession] = useState(() => getSSOSession());
+  const isAuthorized = Boolean(ssoSession && ssoSession.email);
+
+  const initialCache = useMemo(
+    () => (isAuthorized ? readCachedLogisticsData() : null),
+    [isAuthorized]
+  );
   const savedView = useMemo(() => readSavedViewState(), []);
 
   const [data, setData] = useState(
@@ -105,8 +113,15 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (!isAuthorized) {
+      returnToMainApp(ssoSession?.portal_url, true);
+    }
+  }, [isAuthorized, ssoSession]);
+
+  useEffect(() => {
+    if (!isAuthorized) return;
     loadData(Boolean(initialCache));
-  }, [loadData, initialCache]);
+  }, [isAuthorized, loadData, initialCache]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -125,6 +140,15 @@ function App() {
       // Fullscreen may be unsupported on some mobile browsers
     }
   };
+
+  const handleReturnToHub = () => {
+    returnToMainApp(ssoSession?.portal_url, false);
+  };
+
+  // Block rendering completely when accessed outside MainApp or without Superadmin SSO
+  if (!isAuthorized) {
+    return null;
+  }
 
   return (
     <div className={`app-container ${isFullscreen ? 'app-container--fullscreen' : ''}`}>
@@ -211,6 +235,29 @@ function App() {
 
           <button
             type="button"
+            className="app-icon-btn"
+            onClick={handleReturnToHub}
+            title="Back to West Malayan Hub"
+            aria-label="Back to West Malayan Hub"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <line x1="19" y1="12" x2="5" y2="12" />
+              <polyline points="12 19 5 12 12 5" />
+            </svg>
+            <span className="app-icon-btn__label">Hub</span>
+          </button>
+
+          <button
+            type="button"
             className="app-icon-btn app-icon-btn--fs"
             onClick={toggleFullscreen}
             title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
@@ -256,7 +303,7 @@ function App() {
           error={error}
           selectedMonth={selectedMonth}
           subTab={subTab}
-          currentUserEmail="admin"
+          currentUserEmail={ssoSession.email}
           onQuotationsChanged={() => loadData(true)}
         />
       </main>
