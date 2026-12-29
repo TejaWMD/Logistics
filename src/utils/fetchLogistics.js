@@ -899,7 +899,41 @@ export function computeLogisticsAnalytics(
  * - 'per_ctn': stateRates = { Johor, 'Negeri Sembilan', Melaka } RM/ctn + optional dropFee + returnRatePerCtn
  * - 'per_trip': routeRates = { [route]: RM/trip } + freeDrops + extraDropFee + returnRatePerCtn
  * - 'per_pallet': stateRates = { Johor, 'Negeri Sembilan', Melaka } RM/pallet (fallback to avgCtnPerPallet) + returnRatePerCtn
+ * - 'hybrid': Warehouse Storage + Linehaul + Inbound Break-Bulk + Picking/POD + Tiered Delivery (e.g. SCH Logistics 3PL model)
  */
+export const DEFAULT_SCH_QUOTATION = {
+  id: null,
+  quote_name: 'SCH Logistics (23 Dec 2026)',
+  transporter_name: 'SCH Logistics Sdn. Bhd.',
+  pricing_model: 'hybrid',
+  notes:
+    'Melaka 3PL Hub (Taman Teknologi Cheng). 3-month probation with auto-renewal, 30-day payment terms, rates based on RM 2.15/L diesel.',
+  rates: {
+    minPallets: 100,
+    palletMonthlyRate: 40,
+    tolerancePallets: 50,
+    extraPalletDailyRate: 1.2,
+    linehaul40Rate: 1300,
+    inbound40Rate: 600,
+    inbound20Rate: 300,
+    loadsPerMonth: 2,
+    pickingPerCtn: 0.2,
+    tier1MaxCtn: 99,
+    tier1Rate: 3.0,
+    tier2MaxCtn: 199,
+    tier2Rate: 2.5,
+    tier3Rate: 2.0,
+    tierBasis: 'outlet_drop',
+    includeReturns: false,
+    returnRatePerCtn: 3.0,
+    quoteDate: '2026-12-23',
+    dieselBasePrice: 2.15,
+    paymentTermsDays: 30,
+    probationMonths: 3,
+    claimWindowDays: 7,
+  },
+};
+
 export function simulateQuotationComparison(analytics, quoteConfig) {
   if (!analytics || !quoteConfig) return null;
   const model = quoteConfig.pricing_model || 'per_ctn';
@@ -912,8 +946,238 @@ export function simulateQuotationComparison(analytics, quoteConfig) {
   let actualOutbound = 0;
   let quotedOutbound = 0;
   const breakdownRows = [];
+  let hybridDetail = null;
 
-  if (model === 'per_ctn') {
+  if (model === 'hybrid') {
+    const minPallets = Math.max(0, Number(rates.minPallets ?? 100) || 0);
+    const palletMonthlyRate = Math.max(0, Number(rates.palletMonthlyRate ?? 40) || 0);
+    const loadsPerMonth = Math.max(0, Number(rates.loadsPerMonth ?? 2) || 0);
+    const linehaul40Rate = Math.max(0, Number(rates.linehaul40Rate ?? 1300) || 0);
+    const inbound40Rate = Math.max(0, Number(rates.inbound40Rate ?? 600) || 0);
+    const pickingPerCtn = Math.max(0, Number(rates.pickingPerCtn ?? 0.2) || 0);
+    const tier1MaxCtn = Math.max(1, Number(rates.tier1MaxCtn ?? 99) || 99);
+    const tier1Rate = Math.max(0, Number(rates.tier1Rate ?? 3.0) || 0);
+    const tier2MaxCtn = Math.max(tier1MaxCtn + 1, Number(rates.tier2MaxCtn ?? 199) || 199);
+    const tier2Rate = Math.max(0, Number(rates.tier2Rate ?? 2.5) || 0);
+    const tier3Rate = Math.max(0, Number(rates.tier3Rate ?? 2.0) || 0);
+    const tierBasis = rates.tierBasis === 'po_line' ? 'po_line' : 'outlet_drop';
+
+    const distinctMonths = Array.from(
+      new Set((analytics.matchedInvoices || []).map((inv) => inv.billing_month).filter(Boolean))
+    ).sort();
+    const monthCount = Math.max(1, distinctMonths.length);
+
+    // Group matched items into drops (outlet per trip) or individual PO lines
+    const dropMap = new Map();
+    for (const it of analytics.matchedItems || []) {
+      const key =
+        tierBasis === 'po_line'
+          ? `po||${it.id || `${it.invoice_id}-${it.seq}`}`
+          : `drop||${it.invoice_id}||${it.outlet_name}||${it.area || ''}`;
+      if (!dropMap.has(key)) {
+        dropMap.set(key, {
+          month: it.billing_month || distinctMonths[0] || 'ALL',
+          state: it.state,
+          ctn: 0,
+          gnpmCost: 0,
+        });
+      }
+      const d = dropMap.get(key);
+      d.ctn += Number(it.ctn) || 0;
+      d.gnpmCost += Number(it.allocated_cost) || 0;
+    }
+
+    const tierStats = {
+      small: { label: `Below ${tier1MaxCtn + 1} CTN`, rate: tier1Rate, drops: 0, ctn: 0, cost: 0 },
+      medium: { label: `${tier1MaxCtn + 1}–${tier2MaxCtn} CTN`, rate: tier2Rate, drops: 0, ctn: 0, cost: 0 },
+      large: { label: `${tier2MaxCtn + 1}+ CTN`, rate: tier3Rate, drops: 0, ctn: 0, cost: 0 },
+      totalDrops: 0,
+      totalCtn: 0,
+    };
+
+    const monthAgg = new Map();
+    for (const ym of distinctMonths) {
+      monthAgg.set(ym, { month: ym, ctn: 0, gnpmCost: 0, deliveryCost: 0, pickingCost: 0 });
+    }
+    const stateDeliveryMap = new Map();
+    for (const s of analytics.byState || []) {
+      stateDeliveryMap.set(s.state, { deliveryCost: 0, pickingCost: 0, ctn: 0 });
+    }
+
+    let totalDeliveryCost = 0;
+    let totalPickingCost = 0;
+
+    for (const d of dropMap.values()) {
+      let bucket = tierStats.small;
+      if (d.ctn > tier2MaxCtn) bucket = tierStats.large;
+      else if (d.ctn > tier1MaxCtn) bucket = tierStats.medium;
+
+      const delCost = d.ctn * bucket.rate;
+      const pickCost = d.ctn * pickingPerCtn;
+
+      bucket.drops += 1;
+      bucket.ctn += d.ctn;
+      bucket.cost += delCost;
+      tierStats.totalDrops += 1;
+      tierStats.totalCtn += d.ctn;
+
+      totalDeliveryCost += delCost;
+      totalPickingCost += pickCost;
+
+      if (!monthAgg.has(d.month)) {
+        monthAgg.set(d.month, { month: d.month, ctn: 0, gnpmCost: 0, deliveryCost: 0, pickingCost: 0 });
+      }
+      const mb = monthAgg.get(d.month);
+      mb.ctn += d.ctn;
+      mb.gnpmCost += d.gnpmCost;
+      mb.deliveryCost += delCost;
+      mb.pickingCost += pickCost;
+
+      if (!stateDeliveryMap.has(d.state)) {
+        stateDeliveryMap.set(d.state, { deliveryCost: 0, pickingCost: 0, ctn: 0 });
+      }
+      const sb = stateDeliveryMap.get(d.state);
+      sb.deliveryCost += delCost;
+      sb.pickingCost += pickCost;
+      sb.ctn += d.ctn;
+    }
+
+    for (const key of ['small', 'medium', 'large']) {
+      tierStats[key].dropSharePct =
+        tierStats.totalDrops > 0 ? (tierStats[key].drops / tierStats.totalDrops) * 100 : 0;
+      tierStats[key].ctnSharePct =
+        tierStats.totalCtn > 0 ? (tierStats[key].ctn / tierStats.totalCtn) * 100 : 0;
+    }
+
+    const monthlyStorage = minPallets * palletMonthlyRate;
+    const monthlyLinehaul = loadsPerMonth * linehaul40Rate;
+    const monthlyInbound = loadsPerMonth * inbound40Rate;
+
+    const totalStorage = monthlyStorage * monthCount;
+    const totalLinehaul = monthlyLinehaul * monthCount;
+    const totalInbound = monthlyInbound * monthCount;
+    const totalHubOverhead = totalStorage + totalLinehaul + totalInbound;
+
+    actualOutbound = analytics.kpis.totalAllocatedCost;
+    quotedOutbound = totalHubOverhead + totalPickingCost + totalDeliveryCost;
+
+    const totalCtn = analytics.kpis.totalSelectedCtn;
+    const ctnPerPallet = analytics.kpis.avgCtnPerPallet > 0 ? analytics.kpis.avgCtnPerPallet : 71;
+    const avgMonthlyCtn = totalCtn / monthCount;
+    const estPalletsPerMonth = ctnPerPallet > 0 ? avgMonthlyCtn / ctnPerPallet : 0;
+
+    // State-level breakdown (allocating hub overhead proportionally by carton share)
+    for (const s of analytics.byState || []) {
+      const sd = stateDeliveryMap.get(s.state) || { deliveryCost: 0, pickingCost: 0, ctn: 0 };
+      const ctnShare = totalCtn > 0 ? s.ctn / totalCtn : 0;
+      const qCost = totalHubOverhead * ctnShare + sd.pickingCost + sd.deliveryCost;
+      breakdownRows.push({
+        label: s.state,
+        volumeLabel: `${formatNumber(s.ctn)} ctn`,
+        actualCost: s.cost,
+        actualUnit: s.avgCostPerCtn,
+        quotedCost: qCost,
+        quotedUnit: s.ctn > 0 ? qCost / s.ctn : 0,
+        diff: qCost - s.cost,
+        diffPct: s.cost > 0 ? ((qCost - s.cost) / s.cost) * 100 : 0,
+      });
+    }
+
+    const monthlyRows = Array.from(monthAgg.values())
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .map((m) => {
+        const schCost = monthlyStorage + monthlyLinehaul + monthlyInbound + m.pickingCost + m.deliveryCost;
+        const diff = schCost - m.gnpmCost;
+        return {
+          month: m.month,
+          label: formatLogisticsMonth(m.month),
+          ctn: m.ctn,
+          gnpmCost: m.gnpmCost,
+          gnpmPerCtn: m.ctn > 0 ? m.gnpmCost / m.ctn : 0,
+          storageCost: monthlyStorage,
+          linehaulCost: monthlyLinehaul,
+          inboundCost: monthlyInbound,
+          pickingCost: m.pickingCost,
+          deliveryCost: m.deliveryCost,
+          schCost,
+          schPerCtn: m.ctn > 0 ? schCost / m.ctn : 0,
+          diff,
+          diffPct: m.gnpmCost > 0 ? (diff / m.gnpmCost) * 100 : 0,
+        };
+      });
+
+    const components = [
+      {
+        key: 'storage',
+        label: 'Warehouse Storage',
+        detail: `Min. ${formatNumber(minPallets)} pallets × RM ${formatNumber(palletMonthlyRate)}/mo`,
+        gnpmTotal: 0,
+        gnpmMonthly: 0,
+        schTotal: totalStorage,
+        schMonthly: monthlyStorage,
+      },
+      {
+        key: 'linehaul',
+        label: 'Linehaul (Penang → Melaka)',
+        detail: `${loadsPerMonth} × 40' container/mo @ RM ${formatNumber(linehaul40Rate)}`,
+        gnpmTotal: 0,
+        gnpmMonthly: 0,
+        gnpmLabel: 'Included',
+        schTotal: totalLinehaul,
+        schMonthly: monthlyLinehaul,
+      },
+      {
+        key: 'inbound',
+        label: 'Inbound Break-Bulk',
+        detail: `${loadsPerMonth} × 40' unload/mo @ RM ${formatNumber(inbound40Rate)}`,
+        gnpmTotal: 0,
+        gnpmMonthly: 0,
+        schTotal: totalInbound,
+        schMonthly: monthlyInbound,
+      },
+      {
+        key: 'picking',
+        label: 'Picking, Checking & POD',
+        detail: `RM ${pickingPerCtn.toFixed(2)} / ctn`,
+        gnpmTotal: 0,
+        gnpmMonthly: 0,
+        schTotal: totalPickingCost,
+        schMonthly: totalPickingCost / monthCount,
+      },
+      {
+        key: 'delivery',
+        label: 'Last-Mile Delivery',
+        detail: `Tiered RM ${tier1Rate.toFixed(2)} / ${tier2Rate.toFixed(2)} / ${tier3Rate.toFixed(2)} per ctn`,
+        gnpmTotal: actualOutbound,
+        gnpmMonthly: actualOutbound / monthCount,
+        schTotal: totalDeliveryCost,
+        schMonthly: totalDeliveryCost / monthCount,
+      },
+    ];
+
+    hybridDetail = {
+      monthCount,
+      avgMonthlyCtn,
+      estPalletsPerMonth,
+      minPallets,
+      loadsPerMonth,
+      tierBasis,
+      monthlyGnpm: actualOutbound / monthCount,
+      monthlySch: quotedOutbound / monthCount,
+      monthlyDiff: (quotedOutbound - actualOutbound) / monthCount,
+      annualDiff: ((quotedOutbound - actualOutbound) / monthCount) * 12,
+      variablePerCtn:
+        totalCtn > 0 ? (totalLinehaul + totalInbound + totalPickingCost + totalDeliveryCost) / totalCtn : 0,
+      components,
+      monthlyRows,
+      tierStats,
+      dieselBasePrice: Number(rates.dieselBasePrice ?? 2.15) || 2.15,
+      paymentTermsDays: Number(rates.paymentTermsDays ?? 30) || 30,
+      probationMonths: Number(rates.probationMonths ?? 3) || 3,
+      claimWindowDays: Number(rates.claimWindowDays ?? 7) || 7,
+      quoteDate: rates.quoteDate || '2026-12-23',
+    };
+  } else if (model === 'per_ctn') {
     for (const s of analytics.byState) {
       const rate = Number(rates.stateCtnRates?.[s.state]) || 0;
       const dropCharges = extraDropFee > 0 ? Math.max(0, s.poLines - freeDrops * s.trips) * extraDropFee : 0;
@@ -982,6 +1246,7 @@ export function simulateQuotationComparison(analytics, quoteConfig) {
   const netDiffPct = totalActual > 0 ? (netDiff / totalActual) * 100 : 0;
 
   return {
+    model,
     totalActual,
     totalQuoted,
     actualOutbound,
@@ -992,5 +1257,6 @@ export function simulateQuotationComparison(analytics, quoteConfig) {
     netDiffPct,
     savings: -netDiff,
     breakdownRows,
+    hybridDetail,
   };
 }

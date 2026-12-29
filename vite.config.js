@@ -20,8 +20,8 @@ export default defineConfig({
             if (id.includes('chart.js') || id.includes('react-chartjs-2')) {
               return 'charts-vendor';
             }
-            if (id.includes('exceljs')) {
-              return 'excel-vendor';
+            if (id.includes('jspdf')) {
+              return 'pdf-vendor';
             }
           }
           return undefined;

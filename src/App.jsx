@@ -10,10 +10,10 @@ import { getSSOSession, returnToMainApp } from './utils/ssoAuth';
 import wmdLogo from './assets/wmd-logo.jpg';
 
 const SUB_TABS = [
-  { id: 'overview', label: 'Overview' },
+  { id: 'overview', label: 'GNPM Breakdown' },
+  { id: 'compare', label: 'GNPM vs SCH' },
   { id: 'outlets', label: 'Outlets' },
   { id: 'routes', label: 'Routes' },
-  { id: 'compare', label: 'Compare' },
   { id: 'invoices', label: 'Invoices' },
 ];
 
@@ -161,9 +161,7 @@ function App() {
           />
           <div className="app-header__titles">
             <h1 className="app-header__title">WMD Logistics</h1>
-            <p className="app-header__subtitle">
-              Johor, Negeri Sembilan &amp; Melaka Breakdown
-            </p>
+            <p className="app-header__subtitle">Southern Region Executive Report</p>
           </div>
         </div>
 
