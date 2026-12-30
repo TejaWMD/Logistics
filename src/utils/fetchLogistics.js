@@ -1279,21 +1279,80 @@ export function simulateQuotationComparison(analytics, quoteConfig) {
 }
 
 /**
- * Calls the Supabase Edge Function (Gemini 2.5 Pro) grounded on uploaded quotations & invoices.
+ * Calls the Supabase Edge Function (Gemini AI) grounded on uploaded quotations & invoices.
+ * Supports live SSE token streaming via `onDelta` so replies appear immediately.
  */
-export async function askLogisticsAdvisor(messages = [], context = null) {
+export async function askLogisticsAdvisor(
+  messages = [],
+  context = null,
+  { mode = 'fast', onDelta, onMeta } = {}
+) {
   const url = `${LOGISTICS_SUPABASE_URL}/functions/v1/logistics-advisor`;
+  const wantStream = typeof onDelta === 'function';
+
   const res = await fetch(url, {
     method: 'POST',
     headers: getHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ messages, context }),
+    body: JSON.stringify({ messages, context, mode, stream: wantStream }),
   });
 
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+
   if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
     const err = new Error(data?.error || `Advisor request failed (${res.status})`);
     err.code = data?.code || null;
     throw err;
+  }
+
+  if (wantStream && contentType.includes('text/event-stream') && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+    let model = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr || dataStr === '[DONE]') continue;
+        try {
+          const evt = JSON.parse(dataStr);
+          if (evt.error) {
+            throw new Error(evt.error);
+          }
+          if (evt.meta) {
+            model = evt.meta.model || model;
+            if (typeof onMeta === 'function') onMeta(evt.meta);
+          }
+          if (typeof evt.delta === 'string' && evt.delta.length > 0) {
+            fullText += evt.delta;
+            onDelta(evt.delta, fullText);
+          }
+        } catch (parseErr) {
+          if (parseErr instanceof SyntaxError) continue;
+          throw parseErr;
+        }
+      }
+    }
+
+    if (!fullText.trim()) {
+      throw new Error('Gemini returned an empty response. Please try again.');
+    }
+    return { reply: fullText.trim(), model };
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (typeof onDelta === 'function' && data?.reply) {
+    onDelta(data.reply, data.reply);
   }
   return data;
 }

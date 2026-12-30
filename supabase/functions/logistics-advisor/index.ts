@@ -8,6 +8,9 @@ const CORS_HEADERS = {
 };
 
 const TARGET_STATES = ["Johor", "Negeri Sembilan", "Melaka"];
+const KB_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes in-memory warm-instance cache
+
+let cachedBaseKb: { builtAt: number; data: Record<string, unknown> } | null = null;
 
 function isExcludedName(text = "") {
   const s = String(text || "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -109,8 +112,7 @@ async function fetchAllRows<T>(
 function buildKnowledgeBase(
   invoices: InvoiceRow[],
   items: LineItemRow[],
-  quotations: QuotationRow[],
-  activeContext?: Record<string, unknown>
+  quotations: QuotationRow[]
 ) {
   const itemsByInvoice = new Map<number, LineItemRow[]>();
   for (const it of items) {
@@ -124,7 +126,6 @@ function buildKnowledgeBase(
   const months = Array.from(new Set(outboundAll.map((i) => i.billing_month))).sort();
   const monthCount = Math.max(1, months.length);
 
-  // Fleet & overall GNPM operational workload (all outbound trips)
   const fleetMap = new Map<
     string,
     { vehicle: string; drivers: Set<string>; trips: number; ctn: number; stopsSum: number; transitSum: number; transitCount: number; maxTransit: number }
@@ -147,7 +148,7 @@ function buildKnowledgeBase(
   }
   const topFleet = Array.from(fleetMap.values())
     .sort((a, b) => b.trips - a.trips)
-    .slice(0, 8)
+    .slice(0, 6)
     .map((f) => ({
       vehicle: f.vehicle,
       drivers: Array.from(f.drivers),
@@ -158,7 +159,6 @@ function buildKnowledgeBase(
       max_transit_days: f.transitCount ? f.maxTransit : null,
     }));
 
-  // Southern active scope (Johor, Negeri Sembilan, Melaka; excl. 99 Speedmart & Eco Shop)
   const southMonthly = new Map<string, { month: string; trips: number; ctn: number; cost: number; drops: number; urgent_ctn: number; goods_val: number }>();
   const southState = new Map<string, { state: string; ctn: number; cost: number; trips: Set<number>; outlets: Set<string> }>();
   const southChain = new Map<string, { chain: string; ctn: number; cost: number; outlets: Set<string>; drops: Set<string> }>();
@@ -182,14 +182,14 @@ function buildKnowledgeBase(
   let totalPalletsRecorded = 0;
   let totalPalletCtn = 0;
   const auditHighlights: string[] = [];
-  const routeRateMap = new Map<string, { route: string; trips: number; rates: Set<number>; avg_ctn: number; full_ctn: number }>();
+  const routeRateMap = new Map<string, { route: string; trips: number; rates: Set<number>; full_ctn: number }>();
 
   for (const inv of outboundAll) {
     if (inv.is_excluded) continue;
     const rawItems = itemsByInvoice.get(inv.id) || [];
     if (rawItems.length === 0) {
       if (!inv.has_gdn && !inv.has_wmd_table) {
-        auditHighlights.push(`Inv #${inv.invoice_no} (${inv.invoice_date}): Missing both GDN & WMD table (RM ${inv.invoice_amount}, ${inv.total_ctn} ctn, route: ${inv.route_details}).`);
+        auditHighlights.push(`Inv #${inv.invoice_no}: Missing GDN & table (RM ${inv.invoice_amount}, ${inv.total_ctn} ctn).`);
       }
       continue;
     }
@@ -226,10 +226,9 @@ function buildKnowledgeBase(
       totalPalletCtn += Number(inv.total_ctn) || 0;
     }
 
-    // Route rates
     const rk = inv.route_details;
     if (!routeRateMap.has(rk)) {
-      routeRateMap.set(rk, { route: rk, trips: 0, rates: new Set(), avg_ctn: 0, full_ctn: 0 });
+      routeRateMap.set(rk, { route: rk, trips: 0, rates: new Set(), full_ctn: 0 });
     }
     const rr = routeRateMap.get(rk)!;
     rr.trips += 1;
@@ -241,7 +240,7 @@ function buildKnowledgeBase(
       (inv.audit_notes && /urgent|resend|missing|incomplete|duplicate|crossed|omitted/i.test(inv.audit_notes))
     ) {
       auditHighlights.push(
-        `Inv #${inv.invoice_no} (${inv.invoice_date}, ${inv.vehicle_no || "N/A"}, ${inv.transit_days ?? "?"}d transit, ${stops} stops, RM ${inv.invoice_amount}): ${String(inv.audit_notes || "").slice(0, 180)}`
+        `Inv #${inv.invoice_no} (${inv.invoice_date}, ${inv.transit_days ?? "?"}d, ${stops} stops, RM ${inv.invoice_amount}): ${String(inv.audit_notes || "").slice(0, 140)}`
       );
     }
 
@@ -301,7 +300,6 @@ function buildKnowledgeBase(
     }
   }
 
-  // Drop tier stats (matching SCH tiers)
   const tierStats = {
     small_under_100: { drops: 0, ctn: 0 },
     medium_100_to_199: { drops: 0, ctn: 0 },
@@ -329,11 +327,9 @@ function buildKnowledgeBase(
   const avgCtnPerPallet = totalPalletsRecorded > 0 ? totalPalletCtn / totalPalletsRecorded : 72;
   const estPalletsPerMonth = avgMonthlyCtn / avgCtnPerPallet;
 
-  // Returns summary
   const totalReturnCost = returnAll.reduce((s, r) => s + (Number(r.invoice_amount) || 0), 0);
   const totalReturnCtn = returnAll.reduce((s, r) => s + (Number(r.total_ctn) || 0), 0);
 
-  // SCH Baseline Simulation from active hybrid quotation
   const schQuote = quotations.find((q) => q.pricing_model === "hybrid") || quotations[0] || null;
   let schBaselineSummary = null;
   if (schQuote && schQuote.pricing_model === "hybrid") {
@@ -377,7 +373,7 @@ function buildKnowledgeBase(
   }
 
   return {
-    scope: "West Malayan Group (WMD) — Southern Region (Johor, Negeri Sembilan, Melaka), excluding 99 Speedmart & Eco Shop",
+    scope: "West Malayan Group (WMD) — Southern Region (Johor, Negeri Sembilan, Melaka), excl. 99 Speedmart & Eco Shop",
     uploaded_data_coverage: {
       months_available: months,
       total_outbound_invoices_in_db: outboundAll.length,
@@ -386,9 +382,7 @@ function buildKnowledgeBase(
     },
     gnpm_actuals_southern_active: {
       months_count: monthCount,
-      total_ctn: totalSouthCtn,
       avg_monthly_ctn: round2(avgMonthlyCtn),
-      total_cost_rm: round2(totalSouthCost),
       avg_monthly_cost_rm: round2(avgMonthlyGnpmCost),
       avg_cost_per_ctn_rm: round2(totalSouthCtn > 0 ? totalSouthCost / totalSouthCtn : 0),
       avg_ctn_per_pallet: round2(avgCtnPerPallet),
@@ -403,18 +397,15 @@ function buildKnowledgeBase(
           cost_rm: round2(m.cost),
           cost_per_ctn_rm: round2(m.ctn > 0 ? m.cost / m.ctn : 0),
           urgent_ctn: m.urgent_ctn,
-          goods_value_rm: round2(m.goods_val),
         })),
       by_state: Array.from(southState.values())
         .sort((a, b) => b.cost - a.cost)
         .map((s) => ({
           state: s.state,
-          total_ctn_2mo: s.ctn,
           avg_monthly_ctn: round2(s.ctn / monthCount),
           avg_monthly_cost_rm: round2(s.cost / monthCount),
           avg_cost_per_ctn_rm: round2(s.ctn > 0 ? s.cost / s.ctn : 0),
           unique_outlets: s.outlets.size,
-          trips_2mo: s.trips.size,
         })),
       drop_size_tiers: {
         total_drops_2mo: dropMap.size,
@@ -426,41 +417,34 @@ function buildKnowledgeBase(
         medium_100_to_199: {
           ...tierStats.medium_100_to_199,
           drop_share_pct: round2(dropMap.size ? (tierStats.medium_100_to_199.drops / dropMap.size) * 100 : 0),
-          ctn_share_pct: round2(totalSouthCtn ? (tierStats.medium_100_to_199.ctn / totalSouthCtn) * 100 : 0),
         },
         large_200_plus: {
           ...tierStats.large_200_plus,
           drop_share_pct: round2(dropMap.size ? (tierStats.large_200_plus.drops / dropMap.size) * 100 : 0),
-          ctn_share_pct: round2(totalSouthCtn ? (tierStats.large_200_plus.ctn / totalSouthCtn) * 100 : 0),
         },
       },
       top_chains: Array.from(southChain.values())
         .sort((a, b) => b.ctn - a.ctn)
-        .slice(0, 10)
+        .slice(0, 8)
         .map((c) => ({
           chain: c.chain,
           total_ctn_2mo: c.ctn,
-          total_cost_2mo_rm: round2(c.cost),
           unique_outlets: c.outlets.size,
           avg_ctn_per_drop: round2(c.drops.size ? c.ctn / c.drops.size : 0),
         })),
       top_outlets: Array.from(southOutlet.values())
         .sort((a, b) => b.cost - a.cost)
-        .slice(0, 15)
+        .slice(0, 10)
         .map((o) => ({
           outlet: o.outlet,
-          area: o.area,
           state: o.state,
-          chain: o.chain,
           total_ctn_2mo: o.ctn,
           total_cost_2mo_rm: round2(o.cost),
           max_transit_days: o.max_transit || null,
         })),
       returns_separate: {
-        return_invoices_count: returnAll.length,
-        total_return_cost_rm: round2(totalReturnCost),
         avg_monthly_return_cost_rm: round2(totalReturnCost / monthCount),
-        total_return_ctn: totalReturnCtn,
+        total_return_ctn_2mo: totalReturnCtn,
         standard_return_rate_rm_per_ctn: 3.0,
       },
     },
@@ -483,38 +467,56 @@ function buildKnowledgeBase(
         route: r.route,
         trips: r.trips,
         lorry_rates_rm: Array.from(r.rates).sort((a, b) => a - b),
-        avg_full_lorry_ctn: round2(r.full_ctn / r.trips),
       })),
-      notable_audit_and_delay_events: auditHighlights.slice(0, 12),
+      notable_audit_and_delay_events: auditHighlights.slice(0, 8),
     },
     uploaded_quotations: quotations.map((q) => ({
-      id: q.id,
       quote_name: q.quote_name,
       transporter_name: q.transporter_name,
       pricing_model: q.pricing_model,
       rates: q.rates,
       notes: q.notes,
-      updated_at: q.updated_at,
     })),
     sch_baseline_comparison: schBaselineSummary,
-    current_dashboard_view: activeContext || null,
   };
 }
 
-const SYSTEM_PROMPT = `You are the WMD Logistics Decision Advisor for West Malayan Group (Johor, Negeri Sembilan & Melaka region).
+async function getCachedBaseKb(supabase: ReturnType<typeof createClient>) {
+  if (cachedBaseKb && Date.now() - cachedBaseKb.builtAt < KB_CACHE_TTL_MS) {
+    return cachedBaseKb.data;
+  }
+  const [invoices, items, quotations] = await Promise.all([
+    fetchAllRows<InvoiceRow>(
+      supabase,
+      "logistics_invoices",
+      "id,transporter_code,transporter_name,billing_month,invoice_no,invoice_date,route_details,states_covered,record_type,is_excluded,exclusion_reason,invoice_amount,total_ctn,cost_per_ctn,location_count,has_gdn,has_wmd_table,transit_days,vehicle_no,driver_name,total_pallets,handwritten_revision,audit_notes",
+      "id"
+    ),
+    fetchAllRows<LineItemRow>(
+      supabase,
+      "logistics_line_items",
+      "id,invoice_id,billing_month,invoice_no,outlet_name,customer_chain,area,state,ctn,goods_value,is_consignment,is_urgent,is_excluded,allocated_cost",
+      "id"
+    ),
+    fetchAllRows<QuotationRow>(
+      supabase,
+      "logistics_quotations",
+      "id,quote_name,transporter_name,pricing_model,rates,notes,is_active,updated_at",
+      "id"
+    ),
+  ]);
+  const data = buildKnowledgeBase(invoices, items, quotations);
+  cachedBaseKb = { builtAt: Date.now(), data };
+  return data;
+}
 
-GROUNDING RULES (STRICT):
-1. Use ONLY the uploaded quotation and invoice knowledge base provided in the JSON below as your factual source.
-2. Never invent rates, clauses, or competitor quotations that are not in the uploaded data. If the user asks about something not present in the uploaded documents (e.g., an unquoted third transporter or missing return fee), clearly say it is not in the uploaded documents and explain how to factor it in.
-3. Always reason holistically across BOTH:
-   - Costing (monthly RM, RM/carton, fixed vs variable costs, drop-size tiers, returns, diesel risk)
-   - Operations & Strategy (fulfilment rate, delivery lead time 1–2 days vs 3–7 days, warehouse buffer stock for higher production, multi-stop lorry congestion, single-partner dependency, piggybacking fragility).
-4. When doing what-if calculations (e.g. 1.5x / 2x / 3x production growth, 70/30 or 50/50 split between GNPM and SCH, or counter-offer rates), show clean, verifiable RM math step-by-step.
+const SYSTEM_PROMPT = `You are the WMD Logistics Decision Advisor for West Malayan Group (Johor, Negeri Sembilan & Melaka).
 
-STYLE RULES:
-- Use plain, easy-to-understand executive English — no unnecessary filler, no corporate jargon.
-- Keep answers well-structured and scannable: short headline recommendation first, crisp bullets or a small comparison table, and a clear next step.
-- Format currency in RM (e.g. RM 4,135/mo, RM 4.39/ctn).`;
+RULES:
+1. Use ONLY the uploaded quotation and invoice JSON below as your factual source. Never invent rates or quotes not present; clearly note if something is not in the uploaded documents.
+2. Weigh BOTH Cost (RM/mo, RM/ctn, drop tiers, rent, returns, diesel risk) AND Operations (fulfilment rate, 1-2 day vs 3-7 day delivery, warehouse buffer stock for higher production, multi-stop trips, single-partner risk).
+3. Show clean RM math when answering growth, split, or counter-offer questions.
+4. Write in plain, simple, executive English — short headline first, crisp bullets or a compact table, and a clear next step. No fluff.`;
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -536,16 +538,15 @@ Deno.serve(async (req: Request) => {
           error: "GEMINI_API_KEY is not configured yet in Supabase Edge Function Secrets.",
           code: "MISSING_API_KEY",
         }),
-        {
-          status: 503,
-          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-        }
+        { status: 503, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
       );
     }
 
     const body = await req.json().catch(() => null);
     const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
     const activeContext = body?.context && typeof body.context === "object" ? body.context : undefined;
+    const wantStream = body?.stream === true;
+    const mode = body?.mode === "deep" ? "deep" : "fast";
 
     const sanitizedMessages = rawMessages
       .filter((m: unknown): m is { role: string; text: string } => {
@@ -553,7 +554,7 @@ Deno.serve(async (req: Request) => {
         const rec = m as Record<string, unknown>;
         return typeof rec.text === "string" && rec.text.trim().length > 0;
       })
-      .slice(-20)
+      .slice(-16)
       .map((m) => ({
         role: m.role === "assistant" || m.role === "model" ? "model" : "user",
         parts: [{ text: m.text.trim().slice(0, 4000) }],
@@ -570,86 +571,168 @@ Deno.serve(async (req: Request) => {
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseKey);
 
-    const [invoices, items, quotations] = await Promise.all([
-      fetchAllRows<InvoiceRow>(
-        supabase,
-        "logistics_invoices",
-        "id,transporter_code,transporter_name,billing_month,invoice_no,invoice_date,route_details,states_covered,record_type,is_excluded,exclusion_reason,invoice_amount,total_ctn,cost_per_ctn,location_count,has_gdn,has_wmd_table,transit_days,vehicle_no,driver_name,total_pallets,handwritten_revision,audit_notes",
-        "id"
-      ),
-      fetchAllRows<LineItemRow>(
-        supabase,
-        "logistics_line_items",
-        "id,invoice_id,billing_month,invoice_no,outlet_name,customer_chain,area,state,ctn,goods_value,is_consignment,is_urgent,is_excluded,allocated_cost",
-        "id"
-      ),
-      fetchAllRows<QuotationRow>(
-        supabase,
-        "logistics_quotations",
-        "id,quote_name,transporter_name,pricing_model,rates,notes,is_active,updated_at",
-        "id"
-      ),
-    ]);
+    const baseKb = await getCachedBaseKb(supabase);
+    const kb = activeContext ? { ...baseKb, current_dashboard_view: activeContext } : baseKb;
+    const fullSystemInstruction = `${SYSTEM_PROMPT}\n\nUPLOADED KNOWLEDGE BASE:\n${JSON.stringify(kb)}`;
 
-    const kb = buildKnowledgeBase(invoices, items, quotations, activeContext);
-    const fullSystemInstruction = `${SYSTEM_PROMPT}\n\nUPLOADED KNOWLEDGE BASE (LIVE FROM SUPABASE):\n${JSON.stringify(kb)}`;
+    const MODEL_CANDIDATES =
+      mode === "deep"
+        ? [
+            { id: "gemini-3.8-flash", timeoutMs: 12000 },
+            { id: "gemini-3.5-flash-lite", timeoutMs: 15000 },
+          ]
+        : [
+            { id: "gemini-3.5-flash-lite", timeoutMs: 15000 },
+            { id: "gemini-3.8-flash", timeoutMs: 15000 },
+          ];
 
-    const MODEL_CANDIDATES: Array<{ id: string; generationConfig: Record<string, unknown>; timeoutMs: number }> = [
-      {
-        id: "gemini-3.8-flash",
-        generationConfig: { temperature: 0.25, maxOutputTokens: 4096 },
-        timeoutMs: 22000,
+    const payload = {
+      system_instruction: { parts: [{ text: fullSystemInstruction }] },
+      contents: sanitizedMessages,
+      generationConfig: {
+        temperature: 0.25,
+        maxOutputTokens: 2048,
       },
-      {
-        id: "gemini-3.5-flash-lite",
-        generationConfig: { temperature: 0.25, maxOutputTokens: 4096 },
-        timeoutMs: 18000,
-      },
-    ];
+    };
 
+    // ==================== STREAMING MODE (SSE) ====================
+    if (wantStream) {
+      let streamRes: Response | null = null;
+      let usedModel = MODEL_CANDIDATES[0].id;
+      let lastError = "Gemini API request failed";
+
+      for (const cand of MODEL_CANDIDATES) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), cand.timeoutMs);
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${cand.id}:streamGenerateContent?alt=sse`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": geminiApiKey,
+              },
+              body: JSON.stringify(payload),
+              signal: controller.signal,
+            }
+          );
+          clearTimeout(timer);
+          if (res.ok && res.body) {
+            streamRes = res;
+            usedModel = cand.id;
+            break;
+          }
+          const errJson = await res.json().catch(() => ({}));
+          lastError = errJson?.error?.message || `Gemini API returned ${res.status}`;
+          if (![400, 404, 429, 500, 502, 503, 504].includes(res.status)) break;
+        } catch (e) {
+          clearTimeout(timer);
+          lastError = e instanceof Error && e.name === "AbortError"
+            ? `${cand.id} timed out`
+            : (e instanceof Error ? e.message : "Network error");
+        }
+      }
+
+      if (!streamRes || !streamRes.body) {
+        return new Response(JSON.stringify({ error: lastError }), {
+          status: 502,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+        });
+      }
+
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
+      const upstreamReader = streamRes.body.getReader();
+
+      const sseStream = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ meta: { model: usedModel } })}\n\n`));
+          let buffer = "";
+          try {
+            while (true) {
+              const { value, done } = await upstreamReader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+
+              for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line.startsWith("data:")) continue;
+                const dataStr = line.slice(5).trim();
+                if (!dataStr || dataStr === "[DONE]") continue;
+                try {
+                  const evt = JSON.parse(dataStr);
+                  const parts = evt?.candidates?.[0]?.content?.parts;
+                  if (Array.isArray(parts)) {
+                    const delta = parts
+                      .filter((p: Record<string, unknown>) => typeof p.text === "string" && !p.thought)
+                      .map((p: Record<string, unknown>) => p.text)
+                      .join("");
+                    if (delta) {
+                      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ delta })}\n\n`));
+                    }
+                  }
+                } catch {
+                  // Ignore partial JSON lines
+                }
+              }
+            }
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Stream interrupted";
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: msg })}\n\n`));
+          } finally {
+            controller.close();
+          }
+        },
+      });
+
+      return new Response(sseStream, {
+        status: 200,
+        headers: {
+          ...CORS_HEADERS,
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+        },
+      });
+    }
+
+    // ==================== STANDARD JSON FALLBACK ====================
     let usedModel = MODEL_CANDIDATES[0].id;
     let geminiJson: Record<string, unknown> = {};
     let lastError = "Gemini API request failed";
     let succeeded = false;
 
-    for (const candidate of MODEL_CANDIDATES) {
+    for (const cand of MODEL_CANDIDATES) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), candidate.timeoutMs);
+      const timer = setTimeout(() => controller.abort(), cand.timeoutMs);
       try {
-        const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${candidate.id}:generateContent`,
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${cand.id}:generateContent`,
           {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
               "x-goog-api-key": geminiApiKey,
             },
-            body: JSON.stringify({
-              system_instruction: {
-                parts: [{ text: fullSystemInstruction }],
-              },
-              contents: sanitizedMessages,
-              generationConfig: candidate.generationConfig,
-            }),
+            body: JSON.stringify(payload),
             signal: controller.signal,
           }
         );
-
-        const parsed = await geminiRes.json().catch(() => ({}));
-        if (geminiRes.ok) {
-          usedModel = candidate.id;
+        const parsed = await res.json().catch(() => ({}));
+        if (res.ok) {
+          usedModel = cand.id;
           geminiJson = parsed;
           succeeded = true;
           break;
         }
-
-        lastError = parsed?.error?.message || `Gemini API returned ${geminiRes.status}`;
-        if (![400, 404, 429, 500, 502, 503, 504].includes(geminiRes.status)) {
-          break;
-        }
+        lastError = parsed?.error?.message || `Gemini API returned ${res.status}`;
+        if (![400, 404, 429, 500, 502, 503, 504].includes(res.status)) break;
       } catch (e) {
         lastError = e instanceof Error && e.name === "AbortError"
-          ? `${candidate.id} timed out`
+          ? `${cand.id} timed out`
           : (e instanceof Error ? e.message : "Network error");
       } finally {
         clearTimeout(timer);
@@ -679,19 +762,8 @@ Deno.serve(async (req: Request) => {
     }
 
     return new Response(
-      JSON.stringify({
-        reply: replyText,
-        model: usedModel,
-        kbSummary: {
-          months: kb.uploaded_data_coverage.months_available,
-          quotations: kb.uploaded_data_coverage.saved_quotations_count,
-          invoices: kb.uploaded_data_coverage.total_outbound_invoices_in_db,
-        },
-      }),
-      {
-        status: 200,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-      }
+      JSON.stringify({ reply: replyText, model: usedModel }),
+      { status: 200, headers: { ...CORS_HEADERS, "Content-Type": "application/json" } }
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unexpected server error";

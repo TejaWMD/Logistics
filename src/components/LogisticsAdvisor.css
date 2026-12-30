@@ -99,6 +99,58 @@
   flex-shrink: 0;
 }
 
+.adv-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(252, 250, 247, 0.08);
+  border: 1px solid rgba(220, 194, 167, 0.28);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.adv-mode-seg button {
+  border: none;
+  background: transparent;
+  color: var(--sand);
+  font-family: inherit;
+  font-size: 0.71rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.adv-mode-seg button.active {
+  background: linear-gradient(135deg, #bf6307 0%, #e19f48 100%);
+  color: #361609;
+  font-weight: 800;
+}
+
+.adv-mode-seg button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.adv-stream-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 2px;
+  background: var(--copper);
+  animation: advBlink 0.9s steps(2, start) infinite;
+}
+
+@keyframes advBlink {
+  to {
+    visibility: hidden;
+  }
+}
+
 .adv-clear-btn {
   height: 32px;
   padding: 0 13px;
@@ -600,8 +652,19 @@
     font-size: 0.92rem;
   }
 
-  .adv-subtitle {
+  .adv-subtitle,
+  .adv-model-pill {
     display: none;
+  }
+
+  .adv-mode-seg button {
+    padding: 4px 8px;
+    font-size: 0.69rem;
+  }
+
+  .adv-clear-btn {
+    padding: 0 10px;
+    font-size: 0.71rem;
   }
 
   .adv-thread {

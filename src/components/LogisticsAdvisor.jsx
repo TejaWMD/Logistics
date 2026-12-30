@@ -232,6 +232,8 @@ function LogisticsAdvisor({
   const [messages, setMessages] = useState(() => loadSavedMessages(storageKey));
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [speedMode, setSpeedMode] = useState('fast');
   const [errorInfo, setErrorInfo] = useState(null);
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -248,12 +250,12 @@ function LogisticsAdvisor({
     saveMessages(storageKey, messages);
   }, [storageKey, messages]);
 
-  // Auto-scroll to latest message
+  // Auto-scroll to latest message or streamed token
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [messages, isSending]);
+    el.scrollTo({ top: el.scrollHeight, behavior: streamingText ? 'auto' : 'smooth' });
+  }, [messages, isSending, streamingText]);
 
   // Reset confirmClear after 4 seconds
   useEffect(() => {
@@ -307,6 +309,7 @@ function LogisticsAdvisor({
     setInput('');
     setErrorInfo(null);
     setConfirmClear(false);
+    setStreamingText('');
     setIsSending(true);
 
     try {
@@ -314,7 +317,12 @@ function LogisticsAdvisor({
         role: m.role === 'assistant' ? 'model' : 'user',
         text: m.text,
       }));
-      const res = await askLogisticsAdvisor(payloadMessages, buildActiveContext());
+      const res = await askLogisticsAdvisor(payloadMessages, buildActiveContext(), {
+        mode: speedMode,
+        onDelta: (_chunk, fullSoFar) => {
+          setStreamingText(fullSoFar);
+        },
+      });
       const aiMsg = {
         id: `a-${Date.now()}`,
         role: 'assistant',
@@ -322,7 +330,9 @@ function LogisticsAdvisor({
         ts: Date.now(),
       };
       setMessages((prev) => [...prev, aiMsg]);
+      setStreamingText('');
     } catch (err) {
+      setStreamingText('');
       setErrorInfo({
         text: err?.message || 'Unable to reach AI Advisor right now.',
         code: err?.code || null,
@@ -393,6 +403,26 @@ function LogisticsAdvisor({
         </div>
 
         <div className="adv-header__actions">
+          <div className="adv-mode-seg" role="group" aria-label="Response speed mode">
+            <button
+              type="button"
+              className={speedMode === 'fast' ? 'active' : ''}
+              onClick={() => setSpeedMode('fast')}
+              disabled={isSending}
+              title="Fast streaming replies (~1-3s)"
+            >
+              Fast
+            </button>
+            <button
+              type="button"
+              className={speedMode === 'deep' ? 'active' : ''}
+              onClick={() => setSpeedMode('deep')}
+              disabled={isSending}
+              title="Deeper multi-step reasoning"
+            >
+              Deep
+            </button>
+          </div>
           {messages.length > 0 && (
             <button
               type="button"
@@ -458,14 +488,23 @@ function LogisticsAdvisor({
                 <div className="adv-msg__meta">
                   <span className="adv-msg__who">AI Advisor</span>
                 </div>
-                <div className="adv-msg__bubble adv-msg__bubble--thinking">
-                  <span className="adv-dots" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                  <span className="adv-thinking-label">Analyzing your quotations &amp; invoices…</span>
-                </div>
+                {streamingText ? (
+                  <div className="adv-msg__bubble">
+                    <div className="adv-md">
+                      {renderMarkdown(streamingText)}
+                      <span className="adv-stream-cursor" aria-hidden="true" />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="adv-msg__bubble adv-msg__bubble--thinking">
+                    <span className="adv-dots" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                    <span className="adv-thinking-label">Thinking…</span>
+                  </div>
+                )}
               </div>
             )}
 
