@@ -422,12 +422,25 @@ export function computeLogisticsAnalytics(
   const avgCtnPerPallet = totalPallets > 0 ? totalPalletTripCtn / totalPallets : 0;
   const avgCostPerPallet = totalPallets > 0 ? totalPalletTripCost / totalPallets : 0;
 
-  // Transit lead time
+  // Transit lead time & operational stop density
   const transitTrips = matchedInvoiceRows.filter((r) => r.transit_days != null && Number(r.transit_days) >= 0);
   const avgTransitDays =
     transitTrips.length > 0
       ? transitTrips.reduce((s, r) => s + Number(r.transit_days), 0) / transitTrips.length
       : null;
+  const maxTransitDays =
+    transitTrips.length > 0
+      ? Math.max(...transitTrips.map((r) => Number(r.transit_days)))
+      : null;
+  const trips4PlusDays = transitTrips.filter((r) => Number(r.transit_days) >= 4).length;
+  const trips10PlusStops = matchedInvoiceRows.filter(
+    (r) => (Number(r.location_count) || r.all_items.length || 0) >= 10
+  ).length;
+  const avgStopsPerTrip =
+    matchedInvoiceRows.length > 0
+      ? matchedInvoiceRows.reduce((s, r) => s + (Number(r.location_count) || r.all_items.length || 0), 0) /
+        matchedInvoiceRows.length
+      : 0;
 
   // Goods value & Freight % of Goods Value (non-consignment rows with value > 0)
   const valuedItems = matchedItems.filter((x) => !x.is_consignment && Number(x.goods_value) > 0);
@@ -858,6 +871,10 @@ export function computeLogisticsAnalytics(
       avgCtnPerPallet,
       avgCostPerPallet,
       avgTransitDays,
+      maxTransitDays,
+      trips4PlusDays,
+      trips10PlusStops,
+      avgStopsPerTrip,
       totalGoodsValue,
       freightPctOfValue,
       consignmentCtn,
@@ -1259,4 +1276,24 @@ export function simulateQuotationComparison(analytics, quoteConfig) {
     breakdownRows,
     hybridDetail,
   };
+}
+
+/**
+ * Calls the Supabase Edge Function (Gemini 2.5 Pro) grounded on uploaded quotations & invoices.
+ */
+export async function askLogisticsAdvisor(messages = [], context = null) {
+  const url = `${LOGISTICS_SUPABASE_URL}/functions/v1/logistics-advisor`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ messages, context }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data?.error || `Advisor request failed (${res.status})`);
+    err.code = data?.code || null;
+    throw err;
+  }
+  return data;
 }

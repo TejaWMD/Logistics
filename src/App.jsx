@@ -15,6 +15,7 @@ const SUB_TABS = [
   { id: 'outlets', label: 'Outlets' },
   { id: 'routes', label: 'Routes' },
   { id: 'invoices', label: 'Invoices' },
+  { id: 'advisor', label: 'AI Advisor' },
 ];
 
 const VIEW_STATE_KEY = 'wmd_logistics_view_state_v1';

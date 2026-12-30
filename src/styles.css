@@ -467,8 +467,14 @@ body {
     font-size: 0.96rem;
   }
 
+  .app-tabs {
+    justify-content: flex-start;
+    -webkit-overflow-scrolling: touch;
+  }
+
   .app-tabs__btn {
-    font-size: 0.72rem;
-    padding: 6px 7px;
+    flex: 0 0 auto;
+    font-size: 0.74rem;
+    padding: 7px 11px;
   }
 }

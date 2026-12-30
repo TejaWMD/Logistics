@@ -16,6 +16,7 @@ import {
   Legend,
 } from 'chart.js';
 import KpiCard from './KpiCard';
+import LogisticsAdvisor from './LogisticsAdvisor';
 import {
   LOGISTICS_TARGET_STATES,
   DEFAULT_SCH_QUOTATION,
@@ -219,6 +220,7 @@ function LogisticsDashboard({
   const [compareView, setCompareView] = useState('report');
   const [isSavingQuote, setIsSavingQuote] = useState(false);
   const [quoteStatus, setQuoteStatus] = useState(null);
+  const [pdfFeedback, setPdfFeedback] = useState('');
 
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
@@ -292,13 +294,23 @@ function LogisticsDashboard({
   const isAllStates = selectedStates.length === LOGISTICS_TARGET_STATES.length;
 
   const handleExportPdf = () => {
-    exportComparisonPdf({
-      analytics,
-      comparison,
-      quoteConfig: activeQuoteConfig,
-      selectedMonth,
-      selectedStates,
-    });
+    try {
+      const ok = exportComparisonPdf({
+        analytics,
+        comparison,
+        quoteConfig: activeQuoteConfig,
+        selectedMonth,
+        selectedStates,
+      });
+      if (ok) {
+        setPdfFeedback('Downloaded ✓');
+        window.setTimeout(() => setPdfFeedback(''), 2500);
+      }
+    } catch (err) {
+      console.error('PDF export failed:', err);
+      setPdfFeedback('Export failed');
+      window.setTimeout(() => setPdfFeedback(''), 3000);
+    }
   };
 
   // Warm Espresso Tooltip & Legend
@@ -830,63 +842,65 @@ function LogisticsDashboard({
 
   return (
     <div className="lg-page">
-      {/* Slim Executive Filter Strip */}
-      <div className="lg-toolbar">
-        <div className="lg-toolbar__left">
-          <div className="lg-state-group" role="group" aria-label="State filter">
-            <button
-              type="button"
-              className={`lg-state-chip ${isAllStates ? 'active' : ''}`}
-              onClick={selectAllStates}
-            >
-              All States
-            </button>
-            {LOGISTICS_TARGET_STATES.map((st) => {
-              const active = selectedStates.includes(st);
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  className={`lg-state-chip ${active ? 'active' : ''}`}
-                  onClick={() => toggleState(st)}
-                  aria-pressed={active}
-                >
-                  {st}
-                </button>
-              );
-            })}
+      {/* Slim Executive Filter Strip (hidden on dedicated AI Advisor view) */}
+      {subTab !== 'advisor' && (
+        <div className="lg-toolbar">
+          <div className="lg-toolbar__left">
+            <div className="lg-state-group" role="group" aria-label="State filter">
+              <button
+                type="button"
+                className={`lg-state-chip ${isAllStates ? 'active' : ''}`}
+                onClick={selectAllStates}
+              >
+                All States
+              </button>
+              {LOGISTICS_TARGET_STATES.map((st) => {
+                const active = selectedStates.includes(st);
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`lg-state-chip ${active ? 'active' : ''}`}
+                    onClick={() => toggleState(st)}
+                    aria-pressed={active}
+                  >
+                    {st}
+                  </button>
+                );
+              })}
+            </div>
+
+            {transporters.length > 1 && (
+              <select
+                className="lg-select"
+                aria-label="Transport Company"
+                value={selectedTransporter}
+                onChange={(e) => setSelectedTransporter(e.target.value)}
+              >
+                <option value="ALL">All Companies</option>
+                {transporters.map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
-          {transporters.length > 1 && (
-            <select
-              className="lg-select"
-              aria-label="Transport Company"
-              value={selectedTransporter}
-              onChange={(e) => setSelectedTransporter(e.target.value)}
+          <div className="lg-toolbar__right">
+            <span className="lg-scope-note">Excl. 99 Speedmart &amp; Eco Shop</span>
+            <button
+              type="button"
+              className="lg-btn"
+              onClick={handleExportPdf}
+              disabled={!comparison || loading}
+              title="Download 1-page GNPM vs SCH Comparison PDF"
             >
-              <option value="ALL">All Companies</option>
-              {transporters.map((t) => (
-                <option key={t.code} value={t.code}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          )}
+              {pdfFeedback || 'Export PDF'}
+            </button>
+          </div>
         </div>
-
-        <div className="lg-toolbar__right">
-          <span className="lg-scope-note">Excl. 99 Speedmart &amp; Eco Shop</span>
-          <button
-            type="button"
-            className="lg-btn"
-            onClick={handleExportPdf}
-            disabled={!comparison}
-            title="Download 1-page GNPM vs SCH Comparison PDF"
-          >
-            Export PDF
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Main Content */}
       <div className="lg-body">
@@ -1130,12 +1144,6 @@ function LogisticsDashboard({
           const annualImpact = isHybrid ? Math.abs(hd.annualDiff) : Math.abs((comparison?.netDiff || 0) * (selectedMonth === 'ALL' ? 6 : 12));
 
           const schStorage = hd?.components.find((c) => c.key === 'storage')?.schMonthly || 0;
-          const schTrunkInbound =
-            (hd?.components.find((c) => c.key === 'linehaul')?.schMonthly || 0) +
-            (hd?.components.find((c) => c.key === 'inbound')?.schMonthly || 0);
-          const schDeliveryPod =
-            (hd?.components.find((c) => c.key === 'delivery')?.schMonthly || 0) +
-            (hd?.components.find((c) => c.key === 'picking')?.schMonthly || 0);
 
           return (
             <div className="lg-compare-wrap">
@@ -1190,19 +1198,33 @@ function LogisticsDashboard({
                   <div className="lg-hero-verdict">
                     <div className="lg-hero-verdict__left">
                       <span className="lg-verdict__pill">
-                        ✓ {gnpmWins ? 'Recommendation · Stay with GNPM' : `Recommendation · ${shortPartner}`}
+                        ✓ {gnpmWins && isHybrid
+                          ? 'Recommendation · Dual-Partner Plan'
+                          : gnpmWins
+                            ? 'Best Cost · GNPM + Backup'
+                            : `Recommendation · ${shortPartner}`}
                       </span>
                       <h2 className="lg-hero-verdict__title">
-                        {gnpmWins
-                          ? `Save ${formatRM(Math.abs(displayDiff), 0)} ${periodUnit} with GNPM`
-                          : `Save ${formatRM(Math.abs(displayDiff), 0)} ${periodUnit} with ${shortPartner}`}
+                        {gnpmWins && isHybrid
+                          ? `Use GNPM for Cost, Add ${shortPartner} as You Grow`
+                          : gnpmWins
+                            ? `Save ${formatRM(Math.abs(displayDiff), 0)} ${periodUnit} with GNPM`
+                            : `Save ${formatRM(Math.abs(displayDiff), 0)} ${periodUnit} with ${shortPartner}`}
                       </h2>
                       <p className="lg-hero-verdict__sub">
-                        <strong>~{formatRM(annualImpact, 0)} / year</strong> saved · {shortPartner} is{' '}
-                        <strong>
-                          {comparison.netDiff > 0 ? '+' : ''}{comparison.netDiffPct.toFixed(1)}%
-                        </strong>{' '}
-                        {comparison.netDiff > 0 ? 'more expensive' : 'cheaper'}
+                        {gnpmWins && isHybrid ? (
+                          <>
+                            GNPM saves <strong>{formatRM(Math.abs(displayDiff), 0)} {periodUnit}</strong> (~{formatRM(annualImpact, 0)}/yr) today, but busy multi-stop trips add fulfilment risk. Use Melaka stock once volume grows or {shortPartner} lowers rates.
+                          </>
+                        ) : (
+                          <>
+                            <strong>~{formatRM(annualImpact, 0)} / year</strong> saved · {shortPartner} is{' '}
+                            <strong>
+                              {comparison.netDiff > 0 ? '+' : ''}{comparison.netDiffPct.toFixed(1)}%
+                            </strong>{' '}
+                            {comparison.netDiff > 0 ? 'more expensive' : 'cheaper'}
+                          </>
+                        )}
                       </p>
                     </div>
 
@@ -1210,7 +1232,7 @@ function LogisticsDashboard({
                       <div className={`lg-score-card ${gnpmWins ? 'lg-score-card--winner' : ''}`}>
                         <div className="lg-score-card__head">
                           <span className="lg-score-card__name">GNPM</span>
-                          {gnpmWins && <span className="lg-score-pill lg-score-pill--best">BEST</span>}
+                          {gnpmWins && <span className="lg-score-pill lg-score-pill--best">BEST COST</span>}
                         </div>
                         <div className="lg-score-card__price">
                           {formatRM(displayGnpm, 0)}
@@ -1231,7 +1253,7 @@ function LogisticsDashboard({
                           <span>{periodUnit}</span>
                         </div>
                         <div className="lg-score-card__unit">
-                          {formatRM(quoteUnitCtn)} / ctn · {isHybrid ? 'Melaka Hub' : 'Quoted'}
+                          {formatRM(quoteUnitCtn)} / ctn · {isHybrid ? 'Faster Fulfilment' : 'Quoted'}
                         </div>
                       </div>
                     </div>
@@ -1394,42 +1416,46 @@ function LogisticsDashboard({
                             </tr>
                             {isHybrid && (
                               <tr>
-                                <td className="store-name-cell">Warehouse Rent</td>
+                                <td className="store-name-cell">Warehouse Stock</td>
+                                <td>None (ships from Penang)</td>
                                 <td className="lg-cell-win">
-                                  <strong>RM 0</strong><span className="lg-win-check">✓</span>
+                                  <strong>Melaka Hub</strong> ({formatRM(schStorage, 0)}/mo)<span className="lg-win-check">✓</span>
                                 </td>
-                                <td><strong>{formatRM(schStorage, 0)}</strong> ({hd.minPallets} plt min)</td>
-                              </tr>
-                            )}
-                            {isHybrid && (
-                              <tr>
-                                <td className="store-name-cell">Trunk + Inbound</td>
-                                <td className="lg-cell-win">
-                                  <strong>Included</strong><span className="lg-win-check">✓</span>
-                                </td>
-                                <td><strong>{formatRM(schTrunkInbound, 0)}</strong> ({hd.loadsPerMonth} × 40&apos;)</td>
-                              </tr>
-                            )}
-                            {isHybrid && (
-                              <tr>
-                                <td className="store-name-cell">Delivery + POD</td>
-                                <td>Included in trip</td>
-                                <td><strong>{formatRM(schDeliveryPod, 0)}</strong> ({hd.tierStats.small.dropSharePct.toFixed(0)}% &lt; 100 ctn)</td>
                               </tr>
                             )}
                             <tr>
                               <td className="store-name-cell">Delivery Speed</td>
-                              <td>{k.avgTransitDays != null ? `${k.avgTransitDays.toFixed(1)} days` : '3–4 days'}</td>
+                              <td>
+                                {k.avgTransitDays != null
+                                  ? `${k.avgTransitDays.toFixed(1)} days (up to ${k.maxTransitDays || 7}d)`
+                                  : '3–4 days'}
+                              </td>
                               <td className="lg-cell-win">
-                                <strong>1–2 days</strong> (Melaka)<span className="lg-win-check">✓</span>
+                                <strong>1–2 days</strong> local<span className="lg-win-check">✓</span>
                               </td>
                             </tr>
                             <tr>
-                              <td className="store-name-cell">Terms &amp; Risks</td>
+                              <td className="store-name-cell">Fulfilment Risk</td>
+                              <td>Higher · busy trips (avg {Math.round(k.avgStopsPerTrip || 10)} stops)</td>
+                              <td className="lg-cell-win">
+                                <strong>Lower</strong> · local stock backup<span className="lg-win-check">✓</span>
+                              </td>
+                            </tr>
+                            {isHybrid && (
+                              <tr>
+                                <td className="store-name-cell">Growth (1.5×–2×)</td>
+                                <td>Needs more lorries &amp; trips</td>
+                                <td className="lg-cell-win">
+                                  <strong>Fills hub</strong> · cost gap shrinks<span className="lg-win-check">✓</span>
+                                </td>
+                              </tr>
+                            )}
+                            <tr>
+                              <td className="store-name-cell">Terms &amp; Returns</td>
                               <td className="lg-cell-win">
                                 Fixed trip · Returns incl.<span className="lg-win-check">✓</span>
                               </td>
-                              <td>Diesel RM {(hd?.dieselBasePrice ?? 2.15).toFixed(2)}/L · Auto-renew</td>
+                              <td>Diesel RM {(hd?.dieselBasePrice ?? 2.15).toFixed(2)}/L · No return rate</td>
                             </tr>
                           </tbody>
                         </table>
@@ -1442,7 +1468,11 @@ function LogisticsDashboard({
                           <h2 className="tv-panel-title">Final Conclusion</h2>
                         </div>
                         <span className="lg-badge lg-badge--ok">
-                          {gnpmWins ? 'Stay with GNPM' : `Switch to ${shortPartner}`}
+                          {gnpmWins && isHybrid
+                            ? 'Dual-Partner Plan'
+                            : gnpmWins
+                              ? 'GNPM + Backup'
+                              : `Switch to ${shortPartner}`}
                         </span>
                       </div>
                       <div className="lg-conclusion-body">
@@ -1451,32 +1481,32 @@ function LogisticsDashboard({
                             <>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Saves {formatRM(Math.abs(displayDiff), 0)}/mo</strong> (~{formatRM(annualImpact, 0)}/yr) with zero warehouse rent.</span>
+                                <span><strong>Best cost today:</strong> GNPM saves {formatRM(Math.abs(displayDiff), 0)}/mo (~{formatRM(annualImpact, 0)}/yr) with zero rent.</span>
+                              </li>
+                              <li>
+                                <span className="lg-dot" />
+                                <span><strong>Fulfilment risk:</strong> GNPM runs heavy multi-stop trips (up to {k.maxTransitDays || 7} days) — risky as a single partner.</span>
                               </li>
                               {isHybrid && (
                                 <li>
                                   <span className="lg-dot" />
-                                  <span><strong>Fits small drops:</strong> {hd.tierStats.small.dropSharePct.toFixed(0)}% of outlets order under 100 ctn (SCH&apos;s top rate).</span>
+                                  <span><strong>Built for growth:</strong> Once volume hits 1.5×–2×, a Melaka hub stores stock and cuts delivery to 1–2 days.</span>
                                 </li>
                               )}
-                              <li>
-                                <span className="lg-dot" />
-                                <span><strong>No gaps:</strong> Returns covered &amp; keeps KL/Selangor lorries full.</span>
-                              </li>
                             </>
                           ) : (
                             <>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Saves {formatRM(Math.abs(displayDiff), 0)}/mo</strong> (~{formatRM(annualImpact, 0)}/yr) vs GNPM.</span>
+                                <span><strong>Lower cost &amp; faster:</strong> Saves {formatRM(Math.abs(displayDiff), 0)}/mo with 1–2 day local delivery.</span>
                               </li>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Faster delivery:</strong> 1–2 days locally from Melaka.</span>
+                                <span><strong>Ready for growth:</strong> Local Melaka stock supports higher production smoothly.</span>
                               </li>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Clearer terms:</strong> 30-day credit &amp; written liability.</span>
+                                <span><strong>Keep GNPM as backup:</strong> Use GNPM for KL/Selangor and return goods.</span>
                               </li>
                             </>
                           )}
@@ -1484,12 +1514,12 @@ function LogisticsDashboard({
 
                         {isHybrid && gnpmWins && (
                           <div className="lg-reconsider-box">
-                            <div className="lg-reconsider-box__title">Only reconsider {shortPartner} if they revise:</div>
+                            <div className="lg-reconsider-box__title">Ask {shortPartner} to revise before signing:</div>
                             <div className="lg-reconsider-grid">
-                              <span className="lg-req-chip">Min. storage ≤ 50 plt</span>
-                              <span className="lg-req-chip">Waive RM 600 inbound</span>
-                              <span className="lg-req-chip">No instant diesel hike</span>
-                              <span className="lg-req-chip">Add return rate</span>
+                              <span className="lg-req-chip">Min. 50–60 pallets</span>
+                              <span className="lg-req-chip">Cut RM 600 unload fee</span>
+                              <span className="lg-req-chip">RM 2.50 for &lt;100 ctn</span>
+                              <span className="lg-req-chip">Fix diesel &amp; return terms</span>
                             </div>
                           </div>
                         )}
@@ -1497,8 +1527,8 @@ function LogisticsDashboard({
                         <div className="lg-conclusion-tip">
                           <strong>Next Step:</strong>{' '}
                           {gnpmWins
-                            ? 'Keep GNPM, group small/urgent orders better, and tighten GDN paperwork.'
-                            : `Confirm these revised ${shortPartner} terms in writing before switching.`}
+                            ? `Keep GNPM as main partner (~70%), negotiate ${shortPartner} on the 4 terms above, and split Southern stock once volume grows.`
+                            : `Confirm ${shortPartner}’s diesel and return terms in writing, then move Southern stock while keeping GNPM as backup.`}
                         </div>
                       </div>
                     </div>
@@ -2256,6 +2286,16 @@ function LogisticsDashboard({
               </table>
             </div>
           </div>
+        )}
+        {/* ==================== PAGE 6: AI ADVISOR ==================== */}
+        {subTab === 'advisor' && (
+          <LogisticsAdvisor
+            currentUserEmail={currentUserEmail}
+            selectedMonth={selectedMonth}
+            selectedStates={selectedStates}
+            activeQuoteConfig={activeQuoteConfig}
+            comparison={comparison}
+          />
         )}
       </div>
     </div>
