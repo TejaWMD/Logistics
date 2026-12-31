@@ -1087,10 +1087,16 @@ export function simulateQuotationComparison(analytics, quoteConfig) {
     for (const s of analytics.byState || []) {
       const sd = stateDeliveryMap.get(s.state) || { deliveryCost: 0, pickingCost: 0, ctn: 0 };
       const ctnShare = totalCtn > 0 ? s.ctn / totalCtn : 0;
-      const qCost = totalHubOverhead * ctnShare + sd.pickingCost + sd.deliveryCost;
+      const hubOverheadShare = totalHubOverhead * ctnShare;
+      const qCost = hubOverheadShare + sd.pickingCost + sd.deliveryCost;
       breakdownRows.push({
         label: s.state,
         volumeLabel: `${formatNumber(s.ctn)} ctn`,
+        ctn: s.ctn,
+        ctnSharePct: ctnShare * 100,
+        hubOverhead: hubOverheadShare,
+        pickingCost: sd.pickingCost,
+        deliveryCost: sd.deliveryCost,
         actualCost: s.cost,
         actualUnit: s.avgCostPerCtn,
         quotedCost: qCost,
@@ -1174,11 +1180,32 @@ export function simulateQuotationComparison(analytics, quoteConfig) {
 
     hybridDetail = {
       monthCount,
+      totalCtn,
       avgMonthlyCtn,
+      ctnPerPallet,
       estPalletsPerMonth,
       minPallets,
+      palletMonthlyRate,
       loadsPerMonth,
+      linehaul40Rate,
+      inbound40Rate,
+      pickingPerCtn,
+      tier1MaxCtn,
+      tier1Rate,
+      tier2MaxCtn,
+      tier2Rate,
+      tier3Rate,
       tierBasis,
+      monthlyStorage,
+      monthlyLinehaul,
+      monthlyInbound,
+      monthlyHubOverhead: monthlyStorage + monthlyLinehaul + monthlyInbound,
+      totalStorage,
+      totalLinehaul,
+      totalInbound,
+      totalHubOverhead,
+      totalPickingCost,
+      totalDeliveryCost,
       monthlyGnpm: actualOutbound / monthCount,
       monthlySch: quotedOutbound / monthCount,
       monthlyDiff: (quotedOutbound - actualOutbound) / monthCount,

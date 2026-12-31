@@ -894,7 +894,7 @@ function LogisticsDashboard({
               className="lg-btn"
               onClick={handleExportPdf}
               disabled={!comparison || loading}
-              title="Download 1-page GNPM vs SCH Comparison PDF"
+              title="Download 2-page GNPM vs SCH Report & Calculations PDF"
             >
               {pdfFeedback || 'Export PDF'}
             </button>
@@ -1135,19 +1135,98 @@ function LogisticsDashboard({
           const isHybrid = activeQuoteConfig.pricing_model === 'hybrid' && Boolean(hd);
           const partnerName = activeQuoteConfig.transporter_name || 'New Partner';
           const shortPartner = /sch/i.test(partnerName) ? 'SCH Logistics' : partnerName;
-          const gnpmWins = comparison ? comparison.netDiff > 0.5 : true;
-          const displayGnpm = isHybrid ? hd.monthlyGnpm : comparison?.totalActual || 0;
-          const displayQuote = isHybrid ? hd.monthlySch : comparison?.totalQuoted || 0;
-          const displayDiff = isHybrid ? hd.monthlyDiff : comparison?.netDiff || 0;
-          const periodUnit = isHybrid ? '/ mo' : selectedMonth === 'ALL' ? 'total' : formatLogisticsMonth(selectedMonth);
-          const quoteUnitCtn = k.totalSelectedCtn > 0 && comparison ? comparison.totalQuoted / k.totalSelectedCtn : 0;
-          const annualImpact = isHybrid ? Math.abs(hd.annualDiff) : Math.abs((comparison?.netDiff || 0) * (selectedMonth === 'ALL' ? 6 : 12));
+          const shortTag = /sch/i.test(partnerName) ? 'SCH' : shortPartner;
+          const gnpmWins = comparison ? comparison.netDiff > 0.01 : true;
+          const monthCount = isHybrid ? hd.monthCount : Math.max(1, activeMonthCount);
+          const isMultiMonth = monthCount > 1;
+          const includeReturns = Boolean(activeQuoteConfig?.rates?.includeReturns);
+          const returnRatePerCtn = Number(activeQuoteConfig?.rates?.returnRatePerCtn) || 0;
 
-          const schStorage = hd?.components.find((c) => c.key === 'storage')?.schMonthly || 0;
+          const totalGnpm = comparison?.totalActual || 0;
+          const totalPartner = comparison?.totalQuoted || 0;
+          const totalDiff = comparison?.netDiff || 0;
+          const displayGnpm = totalGnpm / monthCount;
+          const displayQuote = totalPartner / monthCount;
+          const displayDiff = totalDiff / monthCount;
+          const periodUnit = isMultiMonth ? '/ mo' : '';
+          const quoteUnitCtn = k.totalSelectedCtn > 0 && comparison ? totalPartner / k.totalSelectedCtn : 0;
+          const diffPerCtn = quoteUnitCtn - k.avgCostPerCtn;
+          const annualImpact = Math.abs(displayDiff * 12);
+
+          const schLineItems = isHybrid
+            ? [
+                {
+                  key: 'storage',
+                  name: '1. Warehouse Rental (Melaka)',
+                  formula: `Min. ${formatNumber(hd.minPallets)} pallets × ${formatRM(hd.palletMonthlyRate)} / pallet / month`,
+                  monthly: hd.monthlyStorage,
+                  total: hd.totalStorage,
+                },
+                {
+                  key: 'linehaul',
+                  name: '2. Penang to Melaka Lorry',
+                  formula: `${hd.loadsPerMonth} × 40ft containers/mo × ${formatRM(hd.linehaul40Rate)} each`,
+                  monthly: hd.monthlyLinehaul,
+                  total: hd.totalLinehaul,
+                },
+                {
+                  key: 'inbound',
+                  name: '3. Container Unloading Fee',
+                  formula: `${hd.loadsPerMonth} × 40ft containers/mo × ${formatRM(hd.inbound40Rate)} each`,
+                  monthly: hd.monthlyInbound,
+                  total: hd.totalInbound,
+                },
+                {
+                  key: 'picking',
+                  name: '4. Picking, Checking & POD',
+                  formula: isMultiMonth
+                    ? `${formatNumber(hd.avgMonthlyCtn, 1)} cartons/mo × ${formatRM(hd.pickingPerCtn)} (${formatNumber(k.totalSelectedCtn)} total)`
+                    : `${formatNumber(k.totalSelectedCtn)} cartons × ${formatRM(hd.pickingPerCtn)} per carton`,
+                  monthly: hd.totalPickingCost / monthCount,
+                  total: hd.totalPickingCost,
+                },
+                {
+                  key: 'delivery',
+                  name: '5. Delivery to Customer Outlets',
+                  formula: `${hd.tierStats.totalDrops} outlet deliveries · ${formatNumber(k.totalSelectedCtn)} cartons (see Step 3 below)`,
+                  monthly: hd.totalDeliveryCost / monthCount,
+                  total: hd.totalDeliveryCost,
+                },
+                ...(includeReturns && analytics.returns.totalCtn > 0
+                  ? [
+                      {
+                        key: 'returns',
+                        name: '6. Return Goods',
+                        formula: `${formatNumber(analytics.returns.totalCtn)} return cartons × ${formatRM(returnRatePerCtn)} / carton`,
+                        monthly: comparison.quotedReturns / monthCount,
+                        total: comparison.quotedReturns,
+                      },
+                    ]
+                  : []),
+              ]
+            : [];
+
+          const tierRows = isHybrid
+            ? [
+                { ...hd.tierStats.small, plainLabel: `Under ${hd.tier1MaxCtn + 1} Cartons` },
+                { ...hd.tierStats.medium, plainLabel: `${hd.tier1MaxCtn + 1} to ${hd.tier2MaxCtn} Cartons` },
+                { ...hd.tierStats.large, plainLabel: `${hd.tier2MaxCtn + 1}+ Cartons` },
+              ]
+            : [];
+          const avgDeliveryRate =
+            isHybrid && hd.tierStats.totalCtn > 0
+              ? hd.totalDeliveryCost / hd.tierStats.totalCtn
+              : 0;
+          const outDiff = comparison ? comparison.quotedOutbound - comparison.actualOutbound : 0;
+          const outDiffPct =
+            comparison && comparison.actualOutbound > 0
+              ? (outDiff / comparison.actualOutbound) * 100
+              : 0;
+          const schStorage = hd ? hd.monthlyStorage : 0;
 
           return (
             <div className="lg-compare-wrap">
-              {/* Minimal Top Switch Bar */}
+              {/* Top Switch Bar */}
               <div className="lg-compare-bar">
                 <div className="lg-compare-bar__left">
                   <span className="lg-badge lg-badge--johor">GNPM</span>
@@ -1169,7 +1248,7 @@ function LogisticsDashboard({
                     <option value="NEW">+ Add New Quote</option>
                   </select>
                   <span className="lg-compare-scope">
-                    {formatNumber(isHybrid ? hd.avgMonthlyCtn : k.totalSelectedCtn, 0)} ctn{isHybrid ? '/mo avg' : ''}
+                    {formatNumber(k.totalSelectedCtn)} cartons{isMultiMonth ? ` (${formatNumber(k.totalSelectedCtn / monthCount, 1)}/mo avg)` : ''}
                   </span>
                 </div>
 
@@ -1179,7 +1258,14 @@ function LogisticsDashboard({
                     className={compareView === 'report' ? 'active' : ''}
                     onClick={() => setCompareView('report')}
                   >
-                    Summary
+                    Summary &amp; Conclusion
+                  </button>
+                  <button
+                    type="button"
+                    className={compareView === 'calc' ? 'active' : ''}
+                    onClick={() => setCompareView('calc')}
+                  >
+                    Cost Calculations
                   </button>
                   <button
                     type="button"
@@ -1191,22 +1277,21 @@ function LogisticsDashboard({
                 </div>
               </div>
 
-              {/* VIEW 1: DIRECTOR SUMMARY & VERDICT */}
+              {/* VIEW 1: EXECUTIVE SUMMARY, JUSTIFICATION & FINAL CONCLUSION */}
               {compareView === 'report' && comparison && (
                 <>
-                  {/* Dark Espresso Executive Hero Verdict */}
                   <div className="lg-hero-verdict">
                     <div className="lg-hero-verdict__left">
                       <span className="lg-verdict__pill">
                         ✓ {gnpmWins && isHybrid
-                          ? 'Recommendation · Dual-Partner Plan'
+                          ? 'Recommended · Dual-Partner Plan'
                           : gnpmWins
-                            ? 'Best Cost · GNPM + Backup'
-                            : `Recommendation · ${shortPartner}`}
+                            ? 'Lower Cost · GNPM + Backup'
+                            : `Recommended · ${shortPartner}`}
                       </span>
                       <h2 className="lg-hero-verdict__title">
                         {gnpmWins && isHybrid
-                          ? `Use GNPM for Cost, Add ${shortPartner} as You Grow`
+                          ? `Keep GNPM for Lower Cost, Add ${shortTag} as We Grow`
                           : gnpmWins
                             ? `Save ${formatRM(Math.abs(displayDiff), 0)} ${periodUnit} with GNPM`
                             : `Save ${formatRM(Math.abs(displayDiff), 0)} ${periodUnit} with ${shortPartner}`}
@@ -1214,15 +1299,13 @@ function LogisticsDashboard({
                       <p className="lg-hero-verdict__sub">
                         {gnpmWins && isHybrid ? (
                           <>
-                            GNPM saves <strong>{formatRM(Math.abs(displayDiff), 0)} {periodUnit}</strong> (~{formatRM(annualImpact, 0)}/yr) today, but busy multi-stop trips add fulfilment risk. Use Melaka stock once volume grows or {shortPartner} lowers rates.
+                            GNPM saves <strong>{formatRM(Math.abs(displayDiff), 0)}/month</strong> (~{formatRM(annualImpact, 0)}/year) today. However, relying on only one busy transporter puts deliveries at risk as sales grow.
                           </>
                         ) : (
                           <>
-                            <strong>~{formatRM(annualImpact, 0)} / year</strong> saved · {shortPartner} is{' '}
-                            <strong>
-                              {comparison.netDiff > 0 ? '+' : ''}{comparison.netDiffPct.toFixed(1)}%
-                            </strong>{' '}
-                            {comparison.netDiff > 0 ? 'more expensive' : 'cheaper'}
+                            Saves <strong>~{formatRM(annualImpact, 0)}/year</strong> · {shortPartner} is{' '}
+                            <strong>{totalDiff > 0 ? '+' : ''}{comparison.netDiffPct.toFixed(1)}%</strong>{' '}
+                            {totalDiff > 0 ? 'more expensive' : 'cheaper'} than GNPM.
                           </>
                         )}
                       </p>
@@ -1231,43 +1314,43 @@ function LogisticsDashboard({
                     <div className="lg-scoreboard">
                       <div className={`lg-score-card ${gnpmWins ? 'lg-score-card--winner' : ''}`}>
                         <div className="lg-score-card__head">
-                          <span className="lg-score-card__name">GNPM</span>
-                          {gnpmWins && <span className="lg-score-pill lg-score-pill--best">BEST COST</span>}
+                          <span className="lg-score-card__name">GNPM ACTUAL</span>
+                          {gnpmWins && <span className="lg-score-pill lg-score-pill--best">LOWER COST</span>}
                         </div>
                         <div className="lg-score-card__price">
                           {formatRM(displayGnpm, 0)}
-                          <span>{periodUnit}</span>
+                          {periodUnit && <span>{periodUnit}</span>}
                         </div>
-                        <div className="lg-score-card__unit">{formatRM(k.avgCostPerCtn)} / ctn · Direct</div>
+                        <div className="lg-score-card__unit">{formatRM(k.avgCostPerCtn)} / carton · Direct from Penang</div>
                       </div>
 
                       <div className={`lg-score-card ${!gnpmWins ? 'lg-score-card--winner' : 'lg-score-card--loser'}`}>
                         <div className="lg-score-card__head">
                           <span className="lg-score-card__name">{shortPartner}</span>
                           <span className={`lg-score-pill ${!gnpmWins ? 'lg-score-pill--best' : 'lg-score-pill--high'}`}>
-                            {comparison.netDiff > 0 ? `+${comparison.netDiffPct.toFixed(1)}%` : `${comparison.netDiffPct.toFixed(1)}%`}
+                            {totalDiff > 0 ? `+${comparison.netDiffPct.toFixed(1)}%` : `${comparison.netDiffPct.toFixed(1)}%`}
                           </span>
                         </div>
                         <div className="lg-score-card__price">
                           {formatRM(displayQuote, 0)}
-                          <span>{periodUnit}</span>
+                          {periodUnit && <span>{periodUnit}</span>}
                         </div>
                         <div className="lg-score-card__unit">
-                          {formatRM(quoteUnitCtn)} / ctn · {isHybrid ? 'Faster Fulfilment' : 'Quoted'}
+                          {formatRM(quoteUnitCtn)} / carton · {isHybrid ? 'Melaka Warehouse' : 'Quoted'}
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  {/* ROW 1: TWO EXECUTIVE CHARTS */}
+                  {/* VISUAL CHARTS */}
                   <div className="lg-grid-2">
                     <div className="tv-chart-box lg-chart-card lg-chart-card--tall">
                       <div className="tv-panel-header">
                         <h2 className="tv-panel-title">
-                          {isHybrid ? `Why ${shortPartner} Costs More` : 'Cost per Carton by State'}
+                          {isHybrid ? `Why ${shortPartner} Costs More (Per Month)` : 'Cost Per Carton by State'}
                         </h2>
                         <span className="tv-panel-subtitle">
-                          {isHybrid ? 'Monthly cost layers (RM)' : 'RM / carton'}
+                          {isHybrid ? 'Monthly cost layers (RM)' : 'RM per carton'}
                         </span>
                       </div>
                       <div className="tv-chart-container">
@@ -1314,13 +1397,13 @@ function LogisticsDashboard({
                       {isHybrid && (
                         <div className="lg-fact-pills">
                           <span className="lg-fact-pill">
-                            <strong>~{Math.round(hd.estPalletsPerMonth)} / {hd.minPallets}</strong> pallets used
+                            We use <strong>~{Math.round(hd.estPalletsPerMonth)}</strong> of <strong>{hd.minPallets}</strong> paid pallets/mo
                           </span>
                           <span className="lg-fact-pill">
-                            <strong>{hd.tierStats.small.dropSharePct.toFixed(0)}%</strong> drops &lt; 100 ctn
+                            <strong>{hd.tierStats.small.dropSharePct.toFixed(0)}%</strong> of outlet deliveries are under 100 cartons
                           </span>
                           <span className="lg-fact-pill lg-fact-pill--warn">
-                            Diesel <strong>RM {hd.dieselBasePrice.toFixed(2)}/L</strong> risk
+                            Diesel pegged at <strong>RM {hd.dieselBasePrice.toFixed(2)}/L</strong>
                           </span>
                         </div>
                       )}
@@ -1329,10 +1412,10 @@ function LogisticsDashboard({
                     <div className="tv-chart-box lg-chart-card lg-chart-card--tall">
                       <div className="tv-panel-header">
                         <h2 className="tv-panel-title">
-                          {isHybrid && hd.monthlyRows.length > 1 ? `Monthly Spend: GNPM vs ${shortPartner}` : 'Spend by State'}
+                          {isHybrid && hd.monthlyRows.length > 1 ? `Monthly Spend: GNPM vs ${shortTag}` : 'Total Spend by State'}
                         </h2>
                         <span className="tv-panel-subtitle">
-                          {isHybrid && hd.monthlyRows.length > 1 ? 'Oct, Nov & Monthly Avg (RM)' : 'Same cartons compared (RM)'}
+                          {isHybrid && hd.monthlyRows.length > 1 ? 'Oct, Nov & Monthly Average (RM)' : 'Same cartons compared (RM)'}
                         </span>
                       </div>
                       <div className="tv-chart-container">
@@ -1375,7 +1458,7 @@ function LogisticsDashboard({
                             <span key={m.month} className="lg-fact-pill">
                               <strong>{m.label}:</strong>{' '}
                               <span className={m.diff > 0 ? 'lg-var-pos' : 'lg-var-neg'}>
-                                {m.diff > 0 ? '+' : ''}{formatRM(m.diff, 0)}
+                                {m.diff > 0 ? '+' : ''}{formatRM(m.diff, 0)} extra
                               </span>
                             </span>
                           ))}
@@ -1384,42 +1467,42 @@ function LogisticsDashboard({
                     </div>
                   </div>
 
-                  {/* ROW 2: HEAD-TO-HEAD TABLE + FINAL CONCLUSION */}
+                  {/* HEAD-TO-HEAD + FINAL CONCLUSION */}
                   <div className="lg-grid-2">
                     <div className="lg-panel">
                       <div className="lg-panel__head">
                         <div className="lg-panel__title-wrap">
-                          <h2 className="tv-panel-title">Head-to-Head</h2>
+                          <h2 className="tv-panel-title">Side-by-Side Comparison</h2>
                         </div>
-                        <span className="tv-panel-subtitle">✓ = Better</span>
+                        <span className="tv-panel-subtitle">✓ = Better option</span>
                       </div>
                       <div className="lg-table-scroll">
                         <table className="master-data-table lg-h2h-table">
                           <thead>
                             <tr>
-                              <th className="text-left">Item</th>
+                              <th className="text-left">Factor</th>
                               <th className="text-left">GNPM</th>
                               <th className="text-left">{shortPartner}</th>
                             </tr>
                           </thead>
                           <tbody>
                             <tr>
-                              <td className="store-name-cell">Monthly Cost</td>
+                              <td className="store-name-cell">Average Monthly Cost</td>
                               <td className={gnpmWins ? 'lg-cell-win' : ''}>
-                                <strong>{formatRM(displayGnpm, 0)}</strong> ({formatRM(k.avgCostPerCtn)}/ctn)
+                                <strong>{formatRM(displayGnpm, 0)}</strong> ({formatRM(k.avgCostPerCtn)}/carton)
                                 {gnpmWins && <span className="lg-win-check">✓</span>}
                               </td>
                               <td className={!gnpmWins ? 'lg-cell-win' : ''}>
-                                <strong>{formatRM(displayQuote, 0)}</strong> ({formatRM(quoteUnitCtn)}/ctn)
+                                <strong>{formatRM(displayQuote, 0)}</strong> ({formatRM(quoteUnitCtn)}/carton)
                                 {!gnpmWins && <span className="lg-win-check">✓</span>}
                               </td>
                             </tr>
                             {isHybrid && (
                               <tr>
-                                <td className="store-name-cell">Warehouse Stock</td>
-                                <td>None (ships from Penang)</td>
+                                <td className="store-name-cell">Warehouse Storage</td>
+                                <td>None (ships direct from Penang)</td>
                                 <td className="lg-cell-win">
-                                  <strong>Melaka Hub</strong> ({formatRM(schStorage, 0)}/mo)<span className="lg-win-check">✓</span>
+                                  <strong>Melaka Warehouse</strong> ({formatRM(schStorage, 0)}/mo rent)<span className="lg-win-check">✓</span>
                                 </td>
                               </tr>
                             )}
@@ -1427,35 +1510,35 @@ function LogisticsDashboard({
                               <td className="store-name-cell">Delivery Speed</td>
                               <td>
                                 {k.avgTransitDays != null
-                                  ? `${k.avgTransitDays.toFixed(1)} days (up to ${k.maxTransitDays || 7}d)`
+                                  ? `${k.avgTransitDays.toFixed(1)} days avg (up to ${k.maxTransitDays || 7} days)`
                                   : '3–4 days'}
                               </td>
                               <td className="lg-cell-win">
-                                <strong>1–2 days</strong> local<span className="lg-win-check">✓</span>
+                                <strong>1–2 days</strong> from Melaka<span className="lg-win-check">✓</span>
                               </td>
                             </tr>
                             <tr>
-                              <td className="store-name-cell">Fulfilment Risk</td>
-                              <td>Higher · busy trips (avg {Math.round(k.avgStopsPerTrip || 10)} stops)</td>
+                              <td className="store-name-cell">Delivery Risk</td>
+                              <td>Higher · busy multi-stop lorries (avg {Math.round(k.avgStopsPerTrip || 10)} stops)</td>
                               <td className="lg-cell-win">
-                                <strong>Lower</strong> · local stock backup<span className="lg-win-check">✓</span>
+                                <strong>Lower</strong> · ready local stock backup<span className="lg-win-check">✓</span>
                               </td>
                             </tr>
                             {isHybrid && (
                               <tr>
-                                <td className="store-name-cell">Growth (1.5×–2×)</td>
+                                <td className="store-name-cell">When Sales Grow 1.5×–2×</td>
                                 <td>Needs more lorries &amp; trips</td>
                                 <td className="lg-cell-win">
-                                  <strong>Fills hub</strong> · cost gap shrinks<span className="lg-win-check">✓</span>
+                                  <strong>Uses paid warehouse space</strong> · cost gap shrinks<span className="lg-win-check">✓</span>
                                 </td>
                               </tr>
                             )}
                             <tr>
-                              <td className="store-name-cell">Terms &amp; Returns</td>
+                              <td className="store-name-cell">Return Goods &amp; Terms</td>
                               <td className="lg-cell-win">
-                                Fixed trip · Returns incl.<span className="lg-win-check">✓</span>
+                                Fixed lorry fee · Handles return goods<span className="lg-win-check">✓</span>
                               </td>
-                              <td>Diesel RM {(hd?.dieselBasePrice ?? 2.15).toFixed(2)}/L · No return rate</td>
+                              <td>Diesel pegged at RM {(hd?.dieselBasePrice ?? 2.15).toFixed(2)}/L · No return rate quoted</td>
                             </tr>
                           </tbody>
                         </table>
@@ -1465,15 +1548,15 @@ function LogisticsDashboard({
                     <div className="lg-panel">
                       <div className="lg-panel__head">
                         <div className="lg-panel__title-wrap">
-                          <h2 className="tv-panel-title">Final Conclusion</h2>
+                          <h2 className="tv-panel-title">Justification &amp; Final Conclusion</h2>
                         </div>
-                        <span className="lg-badge lg-badge--ok">
-                          {gnpmWins && isHybrid
-                            ? 'Dual-Partner Plan'
-                            : gnpmWins
-                              ? 'GNPM + Backup'
-                              : `Switch to ${shortPartner}`}
-                        </span>
+                        <button
+                          type="button"
+                          className="lg-btn lg-btn--ghost"
+                          onClick={() => setCompareView('calc')}
+                        >
+                          See Full Math →
+                        </button>
                       </div>
                       <div className="lg-conclusion-body">
                         <ul className="lg-conclusion-list">
@@ -1481,16 +1564,16 @@ function LogisticsDashboard({
                             <>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Best cost today:</strong> GNPM saves {formatRM(Math.abs(displayDiff), 0)}/mo (~{formatRM(annualImpact, 0)}/yr) with zero rent.</span>
+                                <span><strong>1. Cost:</strong> GNPM saves {formatRM(Math.abs(displayDiff), 0)}/month (~{formatRM(annualImpact, 0)}/year) because there is RM 0 monthly warehouse rental.</span>
                               </li>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Fulfilment risk:</strong> GNPM runs heavy multi-stop trips (up to {k.maxTransitDays || 7} days) — risky as a single partner.</span>
+                                <span><strong>2. Delivery Risk:</strong> GNPM runs busy multi-stop trips (up to {k.maxTransitDays || 7} days), so depending 100% on one transporter is risky during peak weeks.</span>
                               </li>
                               {isHybrid && (
                                 <li>
                                   <span className="lg-dot" />
-                                  <span><strong>Built for growth:</strong> Once volume hits 1.5×–2×, a Melaka hub stores stock and cuts delivery to 1–2 days.</span>
+                                  <span><strong>3. Future Growth:</strong> Once Southern sales reach 1.5×–2×, keeping stock in Melaka fills the warehouse and cuts delivery time to 1–2 days.</span>
                                 </li>
                               )}
                             </>
@@ -1498,15 +1581,15 @@ function LogisticsDashboard({
                             <>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Lower cost &amp; faster:</strong> Saves {formatRM(Math.abs(displayDiff), 0)}/mo with 1–2 day local delivery.</span>
+                                <span><strong>1. Lower Cost &amp; Faster:</strong> Saves {formatRM(Math.abs(displayDiff), 0)}/month with 1–2 day local delivery.</span>
                               </li>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Ready for growth:</strong> Local Melaka stock supports higher production smoothly.</span>
+                                <span><strong>2. Ready for Growth:</strong> Local Melaka stock supports higher factory production smoothly.</span>
                               </li>
                               <li>
                                 <span className="lg-dot" />
-                                <span><strong>Keep GNPM as backup:</strong> Use GNPM for KL/Selangor and return goods.</span>
+                                <span><strong>3. Backup Partner:</strong> Keep GNPM for KL/Selangor deliveries and return goods.</span>
                               </li>
                             </>
                           )}
@@ -1514,25 +1597,459 @@ function LogisticsDashboard({
 
                         {isHybrid && gnpmWins && (
                           <div className="lg-reconsider-box">
-                            <div className="lg-reconsider-box__title">Ask {shortPartner} to revise before signing:</div>
+                            <div className="lg-reconsider-box__title">4 Things to Ask {shortTag} to Revise Before Signing:</div>
                             <div className="lg-reconsider-grid">
-                              <span className="lg-req-chip">Min. 50–60 pallets</span>
-                              <span className="lg-req-chip">Cut RM 600 unload fee</span>
-                              <span className="lg-req-chip">RM 2.50 for &lt;100 ctn</span>
-                              <span className="lg-req-chip">Fix diesel &amp; return terms</span>
+                              <span className="lg-req-chip">Lower min. to 50–60 pallets</span>
+                              <span className="lg-req-chip">Cut RM 600 unloading fee</span>
+                              <span className="lg-req-chip">RM 2.50/ctn under 100 ctn</span>
+                              <span className="lg-req-chip">Cap diesel &amp; add return rates</span>
                             </div>
                           </div>
                         )}
 
                         <div className="lg-conclusion-tip">
-                          <strong>Next Step:</strong>{' '}
+                          <strong>Recommended Action:</strong>{' '}
                           {gnpmWins
-                            ? `Keep GNPM as main partner (~70%), negotiate ${shortPartner} on the 4 terms above, and split Southern stock once volume grows.`
-                            : `Confirm ${shortPartner}’s diesel and return terms in writing, then move Southern stock while keeping GNPM as backup.`}
+                            ? `Keep GNPM as main partner (~70%) now to protect savings, ask ${shortTag} to revise the 4 terms above, and move fast-moving Southern stock to Melaka once rates improve or volume grows.`
+                            : `Confirm ${shortTag}’s diesel cap and return rates in writing, then move Southern stock while keeping GNPM as backup.`}
                         </div>
                       </div>
                     </div>
                   </div>
+                </>
+              )}
+
+              {/* VIEW 2: FULL STEP-BY-STEP COST CALCULATIONS (SIMPLE WORDS) */}
+              {compareView === 'calc' && comparison && (
+                <>
+                  {/* Plain-English Glossary */}
+                  <div className="lg-glossary-grid">
+                    <div className="lg-glossary-card">
+                      <div className="lg-glossary-card__title">What is &ldquo;% of Total Cartons&rdquo;?</div>
+                      <div className="lg-glossary-card__desc">
+                        How much of our total carton volume goes to each state (State Cartons ÷ All Cartons).
+                      </div>
+                    </div>
+                    <div className="lg-glossary-card">
+                      <div className="lg-glossary-card__title">What is an &ldquo;Outlet Delivery&rdquo;?</div>
+                      <div className="lg-glossary-card__desc">
+                        One stop at a customer outlet on a lorry trip. If the same outlet has multiple POs on the same lorry, they combine into 1 outlet delivery.
+                      </div>
+                    </div>
+                    <div className="lg-glossary-card">
+                      <div className="lg-glossary-card__title">What is &ldquo;Melaka Hub Cost&rdquo;?</div>
+                      <div className="lg-glossary-card__desc">
+                        {shortTag}&apos;s fixed monthly warehouse charges: Warehouse Rental + Penang-to-Melaka Lorry + Container Unloading.
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* STEP 1: GNPM ACTUAL COST CALCULATION */}
+                  <div className="lg-panel">
+                    <div className="lg-panel__head">
+                      <div className="lg-panel__title-wrap">
+                        <h2 className="tv-panel-title">Step 1 · How GNPM Cost Is Calculated (From Actual Invoices)</h2>
+                      </div>
+                      <span className="tv-panel-subtitle">
+                        {k.totalTrips} unique lorry trips ({k.pureTripsCount} Southern-only, {k.sharedTripsCount} shared with KL/Selangor)
+                      </span>
+                    </div>
+                    <div className="lg-formula-bar">
+                      <strong>How each lorry bill is split:</strong> Lorry Cost Per Carton = Lorry Bill ÷ Total Cartons on Lorry → State Cost = State Cartons × Lorry Cost Per Carton
+                    </div>
+                    <div className="lg-table-scroll">
+                      <table className="master-data-table">
+                        <thead>
+                          <tr>
+                            <th className="text-left">State</th>
+                            <th className="text-right">Lorry Trips*</th>
+                            <th className="text-right">Total Cartons</th>
+                            <th className="text-right">% of Total Cartons</th>
+                            <th className="text-right">{isMultiMonth ? `${monthCount}-Month Cost (RM)` : 'Total Cost (RM)'}</th>
+                            {isMultiMonth && <th className="text-right">Avg Cost / Month (RM)</th>}
+                            <th className="text-right">Avg Cost / Carton</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {analytics.byState.map((s) => (
+                            <tr key={s.state}>
+                              <td className="store-name-cell">{s.state}</td>
+                              <td className="text-right font-mono">{s.trips}</td>
+                              <td className="text-right font-mono">{formatNumber(s.ctn)}</td>
+                              <td className="text-right font-mono">{s.ctnSharePct.toFixed(1)}%</td>
+                              <td className="text-right font-mono font-bold">{formatRM(s.cost)}</td>
+                              {isMultiMonth && (
+                                <td className="text-right font-mono">{formatRM(s.cost / monthCount)}</td>
+                              )}
+                              <td className="text-right font-mono">{formatRM(s.avgCostPerCtn)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr>
+                            <td>{includeReturns ? 'OUTBOUND TOTAL (GNPM)' : 'TOTAL GNPM ACTUAL'}</td>
+                            <td className="text-right font-mono">{k.totalTrips}</td>
+                            <td className="text-right font-mono">{formatNumber(k.totalSelectedCtn)}</td>
+                            <td className="text-right font-mono">100.0%</td>
+                            <td className="text-right font-mono">{formatRM(k.totalAllocatedCost)}</td>
+                            {isMultiMonth && (
+                              <td className="text-right font-mono">{formatRM(k.totalAllocatedCost / monthCount)}</td>
+                            )}
+                            <td className="text-right font-mono">{formatRM(k.avgCostPerCtn)}</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                    <div className="lg-table-footnote">
+                      *State lorry trip numbers add up higher than {k.totalTrips} because a single lorry often delivers to 2 or 3 states on the same trip.
+                    </div>
+                  </div>
+
+                  {/* STEP 2 - STEP 5 FOR HYBRID (SCH LOGISTICS) */}
+                  {isHybrid && (
+                    <>
+                      {/* STEP 2: SCH LINE-BY-LINE COST FORMULA */}
+                      <div className="lg-panel">
+                        <div className="lg-panel__head">
+                          <div className="lg-panel__title-wrap">
+                            <h2 className="tv-panel-title">Step 2 · How {shortPartner} Cost Is Calculated (Item by Item)</h2>
+                          </div>
+                          <span className="tv-panel-subtitle">
+                            Based on quote dated {hd.quoteDate || '23 Dec 2026'}
+                          </span>
+                        </div>
+                        <div className="lg-table-scroll">
+                          <table className="master-data-table">
+                            <thead>
+                              <tr>
+                                <th className="text-left">{shortTag} Charge Item</th>
+                                <th className="text-left">How It Is Calculated (Qty × Rate)</th>
+                                {isMultiMonth && <th className="text-right">Per Month (RM)</th>}
+                                <th className="text-right">{isMultiMonth ? `${monthCount}-Month Total (RM)` : 'Total (RM)'}</th>
+                                <th className="text-right">Cost / Carton</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {schLineItems.map((item) => (
+                                <tr key={item.key}>
+                                  <td className="store-name-cell">{item.name}</td>
+                                  <td className="lg-calc-formula-cell font-mono">{item.formula}</td>
+                                  {isMultiMonth && (
+                                    <td className="text-right font-mono font-bold">{formatRM(item.monthly)}</td>
+                                  )}
+                                  <td className="text-right font-mono font-bold">{formatRM(item.total)}</td>
+                                  <td className="text-right font-mono">
+                                    {formatRM(k.totalSelectedCtn > 0 ? item.total / k.totalSelectedCtn : 0)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot>
+                              <tr>
+                                <td>TOTAL {shortTag.toUpperCase()} COST</td>
+                                <td className="lg-calc-formula-cell">Sum of Items 1 to {schLineItems.length}</td>
+                                {isMultiMonth && (
+                                  <td className="text-right font-mono">{formatRM(displayQuote)}</td>
+                                )}
+                                <td className="text-right font-mono">{formatRM(totalPartner)}</td>
+                                <td className="text-right font-mono">{formatRM(quoteUnitCtn)}</td>
+                              </tr>
+                              <tr className={`lg-calc-row-diff ${totalDiff <= 0 ? 'lg-calc-row-diff--save' : ''}`}>
+                                <td>{totalDiff > 0 ? `EXTRA COST (${shortTag.toUpperCase()} MINUS GNPM)` : `SAVINGS (${shortTag.toUpperCase()} MINUS GNPM)`}</td>
+                                <td className="lg-calc-formula-cell font-mono">
+                                  {formatRM(displayQuote)} minus {formatRM(displayGnpm)} ({totalDiff > 0 ? '+' : ''}{comparison.netDiffPct.toFixed(1)}%)
+                                </td>
+                                {isMultiMonth && (
+                                  <td className="text-right font-mono">
+                                    {displayDiff > 0 ? '+' : ''}{formatRM(displayDiff)}
+                                  </td>
+                                )}
+                                <td className="text-right font-mono">
+                                  {totalDiff > 0 ? '+' : ''}{formatRM(totalDiff)}
+                                </td>
+                                <td className="text-right font-mono">
+                                  {diffPerCtn > 0 ? '+' : ''}{formatRM(diffPerCtn)}
+                                </td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* STEP 3: LAST-MILE DELIVERY TIER CALCULATION */}
+                      <div className="lg-panel">
+                        <div className="lg-panel__head">
+                          <div className="lg-panel__title-wrap">
+                            <h2 className="tv-panel-title">Step 3 · How {shortTag} Outlet Delivery Cost (Item 5) Is Calculated</h2>
+                          </div>
+                          <span className="tv-panel-subtitle">
+                            {formatNumber(hd.tierStats.totalDrops)} total outlet deliveries
+                          </span>
+                        </div>
+                        <div className="lg-formula-bar">
+                          <strong>How rate is chosen:</strong>{' '}
+                          {hd.tierBasis === 'po_line'
+                            ? 'Rate per carton depends on the size of each individual PO line.'
+                            : 'Rate per carton depends on how many total cartons go to an outlet on a single trip (multiple POs to the same outlet on the same lorry are combined).'}
+                        </div>
+                        <div className="lg-table-scroll">
+                          <table className="master-data-table">
+                            <thead>
+                              <tr>
+                                <th className="text-left">Order Size Per Outlet Delivery</th>
+                                <th className="text-right">No. of Outlet Deliveries</th>
+                                <th className="text-right">% of All Deliveries</th>
+                                <th className="text-right">Total Cartons</th>
+                                <th className="text-right">% of All Cartons</th>
+                                <th className="text-right">× Rate / Carton</th>
+                                <th className="text-right">= {isMultiMonth ? `${monthCount}-Month Cost` : 'Total Cost'}</th>
+                                {isMultiMonth && <th className="text-right">Avg / Month</th>}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tierRows.map((tr) => (
+                                <tr key={tr.plainLabel}>
+                                  <td className="store-name-cell">{tr.plainLabel}</td>
+                                  <td className="text-right font-mono">{formatNumber(tr.drops)}</td>
+                                  <td className="text-right font-mono">{tr.dropSharePct.toFixed(1)}%</td>
+                                  <td className="text-right font-mono">{formatNumber(tr.ctn)}</td>
+                                  <td className="text-right font-mono">{tr.ctnSharePct.toFixed(1)}%</td>
+                                  <td className="text-right font-mono">{formatRM(tr.rate)}</td>
+                                  <td className="text-right font-mono font-bold">{formatRM(tr.cost)}</td>
+                                  {isMultiMonth && (
+                                    <td className="text-right font-mono">{formatRM(tr.cost / monthCount)}</td>
+                                  )}
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot>
+                              <tr>
+                                <td>TOTAL OUTLET DELIVERY (Item 5)</td>
+                                <td className="text-right font-mono">{formatNumber(hd.tierStats.totalDrops)}</td>
+                                <td className="text-right font-mono">100.0%</td>
+                                <td className="text-right font-mono">{formatNumber(hd.tierStats.totalCtn)}</td>
+                                <td className="text-right font-mono">100.0%</td>
+                                <td className="text-right font-mono">{formatRM(avgDeliveryRate)} avg</td>
+                                <td className="text-right font-mono">{formatRM(hd.totalDeliveryCost)}</td>
+                                {isMultiMonth && (
+                                  <td className="text-right font-mono">{formatRM(hd.totalDeliveryCost / monthCount)}</td>
+                                )}
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* STEP 4: MONTH-BY-MONTH COST CHECK */}
+                      <div className="lg-panel">
+                        <div className="lg-panel__head">
+                          <div className="lg-panel__title-wrap">
+                            <h2 className="tv-panel-title">Step 4 · Month-by-Month Cost Check</h2>
+                          </div>
+                          <span className="tv-panel-subtitle">All costs in RM</span>
+                        </div>
+                        <div className="lg-table-scroll">
+                          <table className="master-data-table">
+                            <thead>
+                              <tr>
+                                <th className="text-left">Month</th>
+                                <th className="text-right">Cartons</th>
+                                <th className="text-right">GNPM Actual</th>
+                                <th className="text-right">Warehouse Rent</th>
+                                <th className="text-right">Lorry + Unload</th>
+                                <th className="text-right">Picking &amp; POD</th>
+                                <th className="text-right">Outlet Delivery</th>
+                                <th className="text-right">{shortTag} Total</th>
+                                <th className="text-right">Extra Cost ({shortTag} − GNPM)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {hd.monthlyRows.map((m) => (
+                                <tr key={m.month}>
+                                  <td className="store-name-cell">{m.label}</td>
+                                  <td className="text-right font-mono">{formatNumber(m.ctn)}</td>
+                                  <td className="text-right font-mono">{formatRM(m.gnpmCost)}</td>
+                                  <td className="text-right font-mono">{formatRM(m.storageCost)}</td>
+                                  <td className="text-right font-mono">{formatRM(m.linehaulCost + m.inboundCost)}</td>
+                                  <td className="text-right font-mono">{formatRM(m.pickingCost)}</td>
+                                  <td className="text-right font-mono">{formatRM(m.deliveryCost)}</td>
+                                  <td className="text-right font-mono font-bold">{formatRM(m.schCost)}</td>
+                                  <td className={`text-right font-mono font-bold ${m.diff <= 0 ? 'lg-var-neg' : 'lg-var-pos'}`}>
+                                    {m.diff > 0 ? '+' : ''}{formatRM(m.diff)} ({m.diff > 0 ? '+' : ''}{m.diffPct.toFixed(1)}%)
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            {isMultiMonth && (
+                              <tfoot>
+                                <tr>
+                                  <td>{monthCount}-Month Total</td>
+                                  <td className="text-right font-mono">{formatNumber(k.totalSelectedCtn)}</td>
+                                  <td className="text-right font-mono">{formatRM(comparison.actualOutbound)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.totalStorage)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.totalLinehaul + hd.totalInbound)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.totalPickingCost)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.totalDeliveryCost)}</td>
+                                  <td className="text-right font-mono">{formatRM(comparison.quotedOutbound)}</td>
+                                  <td className={`text-right font-mono ${outDiff <= 0 ? 'lg-var-neg' : 'lg-var-pos'}`}>
+                                    {outDiff > 0 ? '+' : ''}{formatRM(outDiff)} ({outDiff > 0 ? '+' : ''}{outDiffPct.toFixed(1)}%)
+                                  </td>
+                                </tr>
+                                <tr className="lg-calc-row-avg">
+                                  <td>Monthly Average</td>
+                                  <td className="text-right font-mono">{formatNumber(hd.avgMonthlyCtn, 1)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.monthlyGnpm)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.monthlyStorage)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.monthlyLinehaul + hd.monthlyInbound)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.totalPickingCost / monthCount)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.totalDeliveryCost / monthCount)}</td>
+                                  <td className="text-right font-mono">{formatRM(hd.monthlySch)}</td>
+                                  <td className={`text-right font-mono ${hd.monthlyDiff <= 0 ? 'lg-var-neg' : 'lg-var-pos'}`}>
+                                    {hd.monthlyDiff > 0 ? '+' : ''}{formatRM(hd.monthlyDiff)} ({outDiff > 0 ? '+' : ''}{outDiffPct.toFixed(1)}%)
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            )}
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* STEP 5: COST COMPARISON BY STATE */}
+                      <div className="lg-panel">
+                        <div className="lg-panel__head">
+                          <div className="lg-panel__title-wrap">
+                            <h2 className="tv-panel-title">Step 5 · Cost Comparison by State</h2>
+                          </div>
+                          <span className="tv-panel-subtitle">
+                            {isMultiMonth ? `${monthCount}-Month Total (RM)` : 'Selected Month (RM)'}
+                          </span>
+                        </div>
+                        <div className="lg-formula-bar">
+                          <strong>How {shortTag} State Cost is split:</strong> (State&apos;s % of Total Cartons × Total Melaka Hub Cost {formatRM(hd.totalHubOverhead)}) + State Picking + State Outlet Delivery
+                        </div>
+                        <div className="lg-table-scroll">
+                          <table className="master-data-table">
+                            <thead>
+                              <tr>
+                                <th className="text-left">State</th>
+                                <th className="text-right">Cartons (% of Total)</th>
+                                <th className="text-right">GNPM Actual</th>
+                                <th className="text-right">Melaka Hub Cost Share</th>
+                                <th className="text-right">Picking + Outlet Delivery</th>
+                                <th className="text-right">{shortTag} Total</th>
+                                <th className="text-right">Extra Cost ({shortTag} − GNPM)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {comparison.breakdownRows.map((row) => (
+                                <tr key={row.label}>
+                                  <td className="store-name-cell">{row.label}</td>
+                                  <td className="text-right font-mono">
+                                    {row.ctnSharePct != null
+                                      ? `${formatNumber(row.ctn)} (${row.ctnSharePct.toFixed(1)}%)`
+                                      : row.volumeLabel}
+                                  </td>
+                                  <td className="text-right font-mono">{formatRM(row.actualCost)}</td>
+                                  <td className="text-right font-mono">{formatRM(row.hubOverhead || 0)}</td>
+                                  <td className="text-right font-mono">
+                                    {formatRM((row.pickingCost || 0) + (row.deliveryCost || 0))}
+                                  </td>
+                                  <td className="text-right font-mono font-bold">{formatRM(row.quotedCost)}</td>
+                                  <td className={`text-right font-mono font-bold ${row.diff <= 0 ? 'lg-var-neg' : 'lg-var-pos'}`}>
+                                    {row.diff > 0 ? '+' : ''}{formatRM(row.diff)} ({row.diff > 0 ? '+' : ''}{row.diffPct.toFixed(1)}%)
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot>
+                              <tr>
+                                <td>TOTAL OUTBOUND</td>
+                                <td className="text-right font-mono">{formatNumber(k.totalSelectedCtn)} (100.0%)</td>
+                                <td className="text-right font-mono">{formatRM(comparison.actualOutbound)}</td>
+                                <td className="text-right font-mono">{formatRM(hd.totalHubOverhead)}</td>
+                                <td className="text-right font-mono">{formatRM(hd.totalPickingCost + hd.totalDeliveryCost)}</td>
+                                <td className="text-right font-mono">{formatRM(comparison.quotedOutbound)}</td>
+                                <td className={`text-right font-mono ${outDiff <= 0 ? 'lg-var-neg' : 'lg-var-pos'}`}>
+                                  {outDiff > 0 ? '+' : ''}{formatRM(outDiff)} ({outDiff > 0 ? '+' : ''}{outDiffPct.toFixed(1)}%)
+                                </td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* PLAIN-ENGLISH BASIS NOTES */}
+                      <div className="lg-basis-strip">
+                        <div className="lg-basis-item">
+                          <strong>Pallets Used vs. Paid For:</strong> We actually use ~{hd.estPalletsPerMonth.toFixed(1)} pallets/month ({formatNumber(hd.avgMonthlyCtn, 1)} cartons ÷ {hd.ctnPerPallet.toFixed(1)} cartons per pallet), while {shortTag} charges a minimum of {hd.minPallets} pallets/month.
+                        </div>
+                        <div className="lg-basis-item">
+                          <strong>Return Goods:</strong>{' '}
+                          {includeReturns
+                            ? `Included — GNPM ${formatRM(comparison.actualReturns)} vs ${shortTag} ${formatRM(comparison.quotedReturns)} (${formatNumber(analytics.returns.totalCtn)} cartons)`
+                            : `Excluded — GNPM actual returns were ${formatRM(analytics.returns.totalCost)} (${formatNumber(analytics.returns.totalCtn)} cartons); ${shortTag} did not quote return rates.`}
+                        </div>
+                        <div className="lg-basis-item">
+                          <strong>Fair Scope:</strong> 99 Speedmart &amp; Eco Shop excluded from both sides · {shortTag} diesel base RM {hd.dieselBasePrice.toFixed(2)}/L.
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* NON-HYBRID CALCULATION TABLE */}
+                  {!isHybrid && (
+                    <div className="lg-panel">
+                      <div className="lg-panel__head">
+                        <div className="lg-panel__title-wrap">
+                          <h2 className="tv-panel-title">Step 2 · How {shortPartner} Cost Is Calculated</h2>
+                        </div>
+                        <span className="tv-panel-subtitle">Same {formatNumber(k.totalSelectedCtn)} cartons compared</span>
+                      </div>
+                      <div className="lg-table-scroll">
+                        <table className="master-data-table">
+                          <thead>
+                            <tr>
+                              <th className="text-left">State / Route</th>
+                              <th className="text-right">Volume</th>
+                              <th className="text-right">GNPM Actual</th>
+                              <th className="text-right">GNPM / Carton</th>
+                              <th className="text-right">{shortTag} Quoted</th>
+                              <th className="text-right">{shortTag} / Carton</th>
+                              <th className="text-right">Difference</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {comparison.breakdownRows.map((row) => (
+                              <tr key={row.label}>
+                                <td className="store-name-cell">{row.label}</td>
+                                <td className="text-right font-mono">{row.volumeLabel}</td>
+                                <td className="text-right font-mono">{formatRM(row.actualCost)}</td>
+                                <td className="text-right font-mono">{formatRM(row.actualUnit)}</td>
+                                <td className="text-right font-mono font-bold">{formatRM(row.quotedCost)}</td>
+                                <td className="text-right font-mono">{formatRM(row.quotedUnit)}</td>
+                                <td className={`text-right font-mono font-bold ${row.diff <= 0 ? 'lg-var-neg' : 'lg-var-pos'}`}>
+                                  {row.diff > 0 ? '+' : ''}{formatRM(row.diff)} ({row.diff > 0 ? '+' : ''}{row.diffPct.toFixed(1)}%)
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot>
+                            <tr>
+                              <td>TOTAL</td>
+                              <td className="text-right font-mono">{formatNumber(k.totalSelectedCtn)} cartons</td>
+                              <td className="text-right font-mono">{formatRM(totalGnpm)}</td>
+                              <td className="text-right font-mono">{formatRM(k.avgCostPerCtn)}</td>
+                              <td className="text-right font-mono">{formatRM(totalPartner)}</td>
+                              <td className="text-right font-mono">{formatRM(quoteUnitCtn)}</td>
+                              <td className={`text-right font-mono ${totalDiff <= 0 ? 'lg-var-neg' : 'lg-var-pos'}`}>
+                                {totalDiff > 0 ? '+' : ''}{formatRM(totalDiff)} ({totalDiff > 0 ? '+' : ''}{comparison.netDiffPct.toFixed(1)}%)
+                              </td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
 
